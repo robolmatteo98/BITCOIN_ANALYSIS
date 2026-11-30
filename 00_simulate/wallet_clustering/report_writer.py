@@ -38,6 +38,22 @@ def write_split(
     )
 
 
+def write_coinjoin_split(
+    output_dir: Path,
+    split: str,
+    coinjoin: pd.DataFrame,
+) -> None:
+    """Salva gli score CoinJoin già calcolati dal wallet clustering.
+
+    La role detection usa questi report come feature derivate. Scriverli qui
+    evita di rieseguire il detector e garantisce che clustering e role
+    detection vedano esattamente gli stessi punteggi.
+    """
+    split_dir = output_dir / split
+    split_dir.mkdir(parents=True, exist_ok=True)
+    coinjoin.to_csv(split_dir / "coinjoin_scores.csv", index=False)
+
+
 def write_manifest(
     output_dir: Path,
     database: str | None,

@@ -22,9 +22,13 @@ if ! docker network inspect pagerank_default >/dev/null 2>&1; then
 fi
 
 docker compose -f "${COMPOSE_FILE}" up -d --build spark-master spark-worker pyspark-client
-docker compose -f "${COMPOSE_FILE}" exec pyspark-client \
-  /opt/spark/bin/spark-submit --master spark://spark-master:7077 \
-  /opt/spark/work-dir/project/00_simulate/pre-processing/pagerank/bitcoin_pagerank/src/main.py \
-  "${MAPPING_ARGS[@]}" \
-  --output-dir "${OUTPUT_DIR}" \
-  "$@"
+SPARK_COMMAND=(
+  docker compose -f "${COMPOSE_FILE}" exec pyspark-client
+  /opt/spark/bin/spark-submit --master spark://spark-master:7077
+  /opt/spark/work-dir/project/00_simulate/pre-processing/pagerank/bitcoin_pagerank/src/main.py
+)
+if ((${#MAPPING_ARGS[@]})); then
+  SPARK_COMMAND+=("${MAPPING_ARGS[@]}")
+fi
+SPARK_COMMAND+=(--output-dir "${OUTPUT_DIR}" "$@")
+"${SPARK_COMMAND[@]}"

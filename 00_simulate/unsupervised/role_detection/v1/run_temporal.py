@@ -64,6 +64,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
+        "--run-tag", default=None,
+        help="suffisso aggiuntivo per separare report di esecuzioni diverse",
+    )
+    parser.add_argument(
         "--graph-mode",
         choices=("address", "address_wallet_feature", "address_wallet", "wallet"),
         default="address_wallet_feature",
@@ -73,12 +77,12 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--architecture", choices=("gcn", "gat"), default="gcn",
-        help="encoder da usare (default: gcn)",
+        "--architecture", choices=("gcn", "gat", "both"), default="both",
+        help="encoder da usare; both esegue GCN e GAT (default: both)",
     )
     parser.add_argument(
-        "--matrix-format", choices=("dense", "sparse"), default="dense",
-        help="formato della matrice di propagazione (default: dense)",
+        "--matrix-format", choices=("dense", "sparse"), default="sparse",
+        help="formato della matrice di propagazione (default: sparse)",
     )
     parser.add_argument(
         "--output", type=Path, default=None,
@@ -126,17 +130,35 @@ def _temporal_assignments(
     return assignments
 
 
-def main() -> int:
-    args = parse_args()
-    report_paths = split_report_paths("v1", args.graph_mode, "temporal.json")
+def _run_pipeline(args: argparse.Namespace) -> int:
+    architecture_suffix = (
+        f"_{args.architecture}" if getattr(args, "_all_architectures", False) else ""
+    )
+    tag_suffix = f"_{args.run_tag}" if args.run_tag else ""
+    output_suffix = f"{architecture_suffix}{tag_suffix}"
+    report_filename = f"temporal{output_suffix}.json"
+    report_paths = split_report_paths("v1", args.graph_mode, report_filename)
     if args.output is not None:
-        report_paths = {"analysis": args.output}
-    args.graph_output = args.graph_output or analysis_artifact_path(
-        "v1", args.graph_mode, "temporal_graph.png"
-    )
-    args.cluster_output = args.cluster_output or analysis_artifact_path(
-        "v1", args.graph_mode, "temporal_clusters.png"
-    )
+        output = args.output
+        if output_suffix:
+            output = output.with_name(f"{output.stem}{output_suffix}{output.suffix}")
+        report_paths = {"analysis": output}
+    if args.graph_output is None:
+        args.graph_output = analysis_artifact_path(
+            "v1", args.graph_mode, f"temporal_graph{output_suffix}.png"
+        )
+    elif output_suffix:
+        args.graph_output = args.graph_output.with_name(
+            f"{args.graph_output.stem}{output_suffix}{args.graph_output.suffix}"
+        )
+    if args.cluster_output is None:
+        args.cluster_output = analysis_artifact_path(
+            "v1", args.graph_mode, f"temporal_clusters{output_suffix}.png"
+        )
+    elif output_suffix:
+        args.cluster_output = args.cluster_output.with_name(
+            f"{args.cluster_output.stem}{output_suffix}{args.cluster_output.suffix}"
+        )
     args.graph_mode = normalize_graph_mode(args.graph_mode)
     database = None  # Il loader legge DB_NAME e le credenziali dal .env.
     if (
@@ -396,6 +418,21 @@ def main() -> int:
     print("\nReport salvati in:")
     for path in report_paths.values():
         print(f"  {path}")
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    architectures = ("gcn", "gat") if args.architecture == "both" else (args.architecture,)
+    graph_output = args.graph_output
+    cluster_output = args.cluster_output
+    for architecture in architectures:
+        args.architecture = architecture
+        args._all_architectures = len(architectures) > 1
+        args.graph_output = graph_output
+        args.cluster_output = cluster_output
+        print(f"\n===== Role detection temporale {architecture.upper()} =====", flush=True)
+        _run_pipeline(args)
     return 0
 
 

@@ -32,6 +32,10 @@ ogni indirizzo con feature strutturali, economiche e temporali:
 - indicatore di wallet singleton;
 - PageRank basic, combined e paper del wallet;
 - PageRank basic, combined e paper dell'address, quando disponibili.
+- hub e authority score HITS;
+- dimensione, conductance, peso interno/di confine e bridge score della community;
+- conteggi e tempi di vita degli UTXO spesi;
+- motif direzionali `many_to_one`, `one_to_many` e `many_to_many`.
 
 La sorgente principale sarà:
 
@@ -65,6 +69,16 @@ La pipeline supporta tre rappresentazioni:
 
 La modalità predefinita è `address_wallet_feature`. Il vecchio nome
 `address_wallet` resta accettato come alias.
+
+La matrice di propagazione del grafo usa di default il formato `sparse`, che
+memorizza soltanto gli archi e i self-loop presenti invece di allocare tutta
+una matrice `N x N`. Per usare esplicitamente la rappresentazione densa è
+possibile aggiungere `--matrix-format dense`.
+
+La pipeline completa esegue di default entrambe le architetture, GCN e GAT.
+I report e i grafici vengono salvati separatamente con il suffisso
+`_gcn` oppure `_gat`. Per eseguire una sola architettura si può usare
+`--architecture gcn` o `--architecture gat`.
 
 ```bash
 # address -> address
@@ -100,6 +114,17 @@ wallet singleton, così non vengono eliminati automaticamente dal grafo.
 
 ## Esecuzione
 
+Per eseguire in sequenza wallet clustering, PageRank a 5 iterazioni, metriche
+address e role detection GCN/GAT si può usare lo script orchestratore dalla
+root del progetto:
+
+```bash
+00_simulate/run_role_detection_pipeline.sh
+```
+
+Sono disponibili, tra le altre, `--limit`, `--history-limit`,
+`--static-only`, `--temporal-only`, `--skip-pagerank` e `--skip-graph-metrics`.
+
 Dalla root del progetto:
 
 ```bash
@@ -120,8 +145,9 @@ indirizzi vengono mantenuti come nodi isolati e separati nel cluster
 utilizzate, le statistiche medie dei cluster e un solo wallet rappresentativo
 per ogni ruolo.
 
-Il report con embedding, assegnamenti e controllo di ricostruzione viene
-salvato di default in `07_reports/unsupervised/role_detection/v1/report.json`.
+I report con embedding, assegnamenti e controllo di ricostruzione vengono
+salvati di default in `07_reports/unsupervised/role_detection/v1/`, con file
+separati `report_gcn.json` e `report_gat.json` per la pipeline completa.
 
 ## Pipeline temporale
 

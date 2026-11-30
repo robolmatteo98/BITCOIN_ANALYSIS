@@ -22,6 +22,23 @@ Il job esegue due passate coerenti con il wallet clustering:
 I risultati finiscono in:
 `07_reports/pre-processing/pagerank/{history,analysis}`.
 
+Il job calcola di default tutte e tre le modalità (`basic`, `combined` e
+`paper`), così `merge_scores.py` può produrre direttamente la tabella unica.
+Per eseguire una sola modalità si può usare `--mode basic`, `--mode combined`
+oppure `--mode paper`.
+
+La modalità `combined` usa ora importo totale in BTC e frequenza della
+relazione: entrambi vengono trasformati con `log1p` e moltiplicati. In questo
+modo non si confonde una singola transazione grande con molte transazioni
+ripetute dello stesso volume complessivo.
+
+La configurazione predefinita usa 5 iterazioni. I risultati vengono salvati
+nella directory standard e sono quelli usati dalla role detection. È ancora
+possibile eseguire un confronto con 10 iterazioni passando esplicitamente
+`--iterations 10` e una directory di output separata.
+
+È possibile eseguire una sola configurazione manualmente con `--iterations N`.
+
 Per ogni modalità vengono salvati sia i primi 20 nodi sia tutti i punteggi:
 
 ```text

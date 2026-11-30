@@ -1,13 +1,20 @@
 import math
 
+SATOSHIS_PER_BTC = 100_000_000.0
+
 def value_weight(edge):
     transactions = edge.get("transactions") or []
     if not transactions:
         return 0.0
 
-    raw_value = sum(float(transaction.get("value") or 0.0) for transaction in transactions)
-    value = max(float(raw_value or 0.0), 0.0)
-    return math.log1p(value)
+    raw_value_sat = sum(float(transaction.get("value") or 0.0) for transaction in transactions)
+    value_btc = max(raw_value_sat / SATOSHIS_PER_BTC, 0.0)
+    amount_score = math.log1p(value_btc)
+    # Mantiene separati volume economico e frequenza della relazione: due nodi
+    # con lo stesso volume ma un numero diverso di transazioni non ricevono lo
+    # stesso peso.
+    frequency_score = math.log1p(float(edge.get("tx_count") or len(transactions)))
+    return amount_score * frequency_score
 
 def get_edge_timestamp(edge):
     transactions = edge.get("transactions") or []
@@ -28,7 +35,7 @@ def normalize_timestamp(timestamp, min_ts, max_ts):
         return None
     if max_ts <= min_ts:
         return 1.0
-    value = float(timestamp) / float(max_ts)
+    value = (float(timestamp) - float(min_ts)) / (float(max_ts) - float(min_ts))
     return max(0.0, min(1.0, value))
 
 def time_weight(edge, get_timestamp, time_bounds):

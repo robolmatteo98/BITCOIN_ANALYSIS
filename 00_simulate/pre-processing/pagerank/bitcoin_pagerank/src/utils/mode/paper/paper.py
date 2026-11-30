@@ -1,5 +1,7 @@
 import math
 
+SATOSHIS_PER_BTC = 100_000_000.0
+
 # TIME
 def normalize_timestamp(timestamp, time_bounds):
     """
@@ -18,7 +20,7 @@ def normalize_timestamp(timestamp, time_bounds):
     if max_ts <= min_ts:
         return 0.5
 
-    return float(timestamp) / max_ts
+    return (float(timestamp) - min_ts) / (max_ts - min_ts)
 
 # a più grande, premia le transazioni più recenti
 def get_Tt(t, time_bounds, a=10.0):
@@ -27,11 +29,11 @@ def get_Tt(t, time_bounds, a=10.0):
     """
 
     if t is None:
-        return 0.0
+        return 1.0
 
     normalized_t = normalize_timestamp(t, time_bounds)
     if normalized_t is None:
-        return 0.0
+        return 1.0
 
     t0 = 0.5
 
@@ -78,7 +80,8 @@ def get_Vz(z, b):
         V(z) = 1 / 1 + e^(-bz)
     """
 
-    z = max(float(z or 0.0), 0.0)
+    # Il loader usa satoshi; la formula lavora in BTC.
+    z = max(float(z or 0.0) / SATOSHIS_PER_BTC, 0.0)
     return 1.0 / (1.0 + math.exp(-b * z))
 
 def value_weight_paper(edge, time_bounds, b=0.75):

@@ -38,8 +38,18 @@ def parse_args():
         "--output-dir", default=str(DEFAULT_OUTPUT_DIR),
         help="Cartella radice dei risultati history/analysis.",
     )
-    parser.add_argument("--mode", choices=["basic", "combined", "paper"], default="basic")
-    parser.add_argument("--iterations", type=int, default=10)
+    parser.add_argument(
+        "--mode", choices=["basic", "combined", "paper", "all"], default="all",
+        help="modalità PageRank da calcolare (default: tutte)",
+    )
+    parser.add_argument(
+        "--iterations", type=int, default=5,
+        help="numero di iterazioni PageRank (default: 5)",
+    )
+    parser.add_argument(
+        "--tolerance", type=float, default=1e-9,
+        help="soglia di convergenza L-infinito (default: 1e-9)",
+    )
     parser.add_argument(
         "--limit", type=int, default=11000,
         help="Cutoff totale delle transazioni (default: 11000).",
@@ -66,11 +76,12 @@ def run_split(sc, args, split, transaction_limit, transaction_offset, wallet_map
 
     if args.mode == "paper":
         ranks = run_paper_pagerank(
-            edges_rdd, args.iterations, DEFAULT_DAMPING, time_bounds
+            edges_rdd, args.iterations, DEFAULT_DAMPING, time_bounds, args.tolerance
         ).cache()
     else:
         ranks = run_simple_pagerank(
-            edges_rdd, args.mode, args.iterations, DEFAULT_DAMPING, time_bounds
+            edges_rdd, args.mode, args.iterations, DEFAULT_DAMPING,
+            time_bounds, args.tolerance
         ).cache()
 
     top = ranks.takeOrdered(20, key=lambda item: -item[1])
@@ -93,7 +104,8 @@ def run_split(sc, args, split, transaction_limit, transaction_offset, wallet_map
 
 def main():
     args = parse_args()
-    conf = SparkConf().setAppName(f"BitcoinPageRank-{args.mode}")
+    modes = ["basic", "combined", "paper"] if args.mode == "all" else [args.mode]
+    conf = SparkConf().setAppName("BitcoinPageRank-" + "-".join(modes))
     sc = SparkContext(conf=conf)
     add_python_files_to_workers(sc)
 
@@ -105,14 +117,16 @@ def main():
     analysis_limit = args.limit - args.history_limit
 
     try:
-        run_split(
-            sc, args, "history", history_limit, 0,
-            mapping_dir / "history" / "address_to_wallet.csv" if mapping_dir else None,
-        )
-        run_split(
-            sc, args, "analysis", analysis_limit, history_limit,
-            mapping_dir / "analysis" / "address_to_wallet.csv" if mapping_dir else None,
-        )
+        for mode in modes:
+            args.mode = mode
+            run_split(
+                sc, args, "history", history_limit, 0,
+                mapping_dir / "history" / "address_to_wallet.csv" if mapping_dir else None,
+            )
+            run_split(
+                sc, args, "analysis", analysis_limit, history_limit,
+                mapping_dir / "analysis" / "address_to_wallet.csv" if mapping_dir else None,
+            )
     finally:
         sc.stop()
 

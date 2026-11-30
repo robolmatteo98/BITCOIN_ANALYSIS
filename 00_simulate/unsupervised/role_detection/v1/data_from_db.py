@@ -14,7 +14,77 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 REPORTS_ROOT = PROJECT_ROOT / "07_reports"
 WALLET_REPORTS_ROOT = REPORTS_ROOT / "wallet_clustering" / "entity_clustering"
 PAGERANK_REPORTS_ROOT = REPORTS_ROOT / "pre-processing" / "pagerank"
+GRAPH_METRICS_REPORTS_ROOT = REPORTS_ROOT / "pre-processing" / "graph_metrics"
 WALLET_MANIFEST_PATH = WALLET_REPORTS_ROOT / "manifest.json"
+
+GRAPH_METRIC_COLUMNS = {
+    "hits_hub_score": ("node_metrics.csv", "hub_score"),
+    "hits_authority_score": ("node_metrics.csv", "authority_score"),
+    "community_size": ("node_metrics.csv", "community_size"),
+    "community_conductance": ("node_metrics.csv", "community_conductance"),
+    "community_internal_weight": ("node_metrics.csv", "community_internal_weight"),
+    "community_boundary_weight": ("node_metrics.csv", "community_boundary_weight"),
+    "community_bridge_score": ("node_metrics.csv", "bridge_score"),
+    "utxo_spent_count": ("utxo_metrics.csv", "spent_utxo_count"),
+    "utxo_mean_lifetime_days": ("utxo_metrics.csv", "mean_lifetime_days"),
+    "utxo_median_lifetime_days": ("utxo_metrics.csv", "median_lifetime_days"),
+    "utxo_max_lifetime_days": ("utxo_metrics.csv", "max_lifetime_days"),
+    "utxo_coin_days_destroyed": ("utxo_metrics.csv", "coin_days_destroyed"),
+    "motif_many_to_one_sent": ("motif_metrics.csv", "many_to_one_sent"),
+    "motif_one_to_many_sent": ("motif_metrics.csv", "one_to_many_sent"),
+    "motif_many_to_many_sent": ("motif_metrics.csv", "many_to_many_sent"),
+    "motif_many_to_one_received": ("motif_metrics.csv", "many_to_one_received"),
+    "motif_one_to_many_received": ("motif_metrics.csv", "one_to_many_received"),
+    "motif_many_to_many_received": ("motif_metrics.csv", "many_to_many_received"),
+    "motif_transactions_as_source": ("motif_metrics.csv", "transactions_as_source"),
+    "motif_transactions_as_destination": ("motif_metrics.csv", "transactions_as_destination"),
+}
+
+
+def _read_graph_metrics(split: str | None) -> pd.DataFrame:
+    """Legge le metriche HITS/community/UTXO/motif per il livello disponibile."""
+    split_dir = GRAPH_METRICS_REPORTS_ROOT / (split or "analysis")
+    result = pd.DataFrame(columns=["node", *GRAPH_METRIC_COLUMNS])
+    for filename in sorted({filename for filename, _ in GRAPH_METRIC_COLUMNS.values()}):
+        path = split_dir / filename
+        if not path.exists():
+            continue
+        values = pd.read_csv(path)
+        if "node" not in values:
+            continue
+        selected = values[["node"]].copy()
+        selected["node"] = selected["node"].astype(str)
+        for feature, (source_file, source_column) in GRAPH_METRIC_COLUMNS.items():
+            if source_file != filename or source_column not in values:
+                continue
+            selected[feature] = pd.to_numeric(
+                values[source_column], errors="coerce"
+            ).fillna(0.0)
+        result = result.merge(selected, on="node", how="outer", suffixes=("", "_new"))
+        for feature in GRAPH_METRIC_COLUMNS:
+            duplicate = f"{feature}_new"
+            if duplicate in result:
+                result[feature] = pd.to_numeric(
+                    result[feature], errors="coerce"
+                ).fillna(result.pop(duplicate))
+    for feature in GRAPH_METRIC_COLUMNS:
+        if feature not in result:
+            result[feature] = 0.0
+        result[feature] = pd.to_numeric(result[feature], errors="coerce").fillna(0.0)
+    return result[["node", *GRAPH_METRIC_COLUMNS]]
+
+
+def _attach_graph_metrics(
+    frame: pd.DataFrame,
+    key: str,
+    split: str | None,
+) -> pd.DataFrame:
+    """Aggiunge metriche esterne; l'ID community non viene mai usato."""
+    metrics = _read_graph_metrics(split).rename(columns={"node": key})
+    metrics[key] = metrics[key].astype(str)
+    enriched = frame.copy()
+    enriched[key] = enriched[key].astype(str)
+    return enriched.merge(metrics, on=key, how="left")
 
 
 def _database_connection(database: str | None = None):
@@ -64,9 +134,23 @@ def _attach_derived_features(
     geolocation_path = _derived_file(
         reports_root, "geolocation", "address_geolocation.csv", split
     )
+    coinjoin_paths = [coinjoin_path]
+    geolocation_paths = [geolocation_path]
+    if split is None and not coinjoin_path.exists():
+        coinjoin_paths = [
+            _derived_file(reports_root, "coinjoin", "coinjoin_scores.csv", part)
+            for part in ("history", "analysis")
+        ]
+    if split is None and not geolocation_path.exists():
+        geolocation_paths = [
+            _derived_file(
+                reports_root, "geolocation", "address_geolocation.csv", part
+            )
+            for part in ("history", "analysis")
+        ]
     missing = [
         str(path)
-        for path in (coinjoin_path, geolocation_path)
+        for path in (*coinjoin_paths, *geolocation_paths)
         if not path.exists()
     ]
     if missing:
@@ -79,7 +163,9 @@ def _attach_derived_features(
 
     # Il CoinJoin è calcolato per transazione: lo riportiamo sugli address
     # coinvolti nei flussi e poi lo aggreghiamo per address.
-    coinjoin = pd.read_csv(coinjoin_path)
+    coinjoin = pd.concat(
+        [pd.read_csv(path) for path in coinjoin_paths], ignore_index=True
+    )
     coinjoin["transaction_id"] = pd.to_numeric(
         coinjoin["transaction_id"], errors="coerce"
     )
@@ -124,7 +210,9 @@ def _attach_derived_features(
 
     # La geolocation è già calcolata per address; manteniamo solo le colonne
     # numeriche utilizzabili dall'encoder.
-    geolocation = pd.read_csv(geolocation_path)
+    geolocation = pd.concat(
+        [pd.read_csv(path) for path in geolocation_paths], ignore_index=True
+    )
     geolocation_features = geolocation[
         ["address", "estimated_utc_offset", "activity_score"]
     ].copy()
@@ -139,20 +227,26 @@ def _attach_derived_features(
         }
     )
 
+    enriched_with_derived = (
+        enriched
+        .merge(coinjoin_features, on="address", how="left")
+        .merge(geolocation_features, on="address", how="left")
+    )
+    enriched_with_derived = _attach_graph_metrics(
+        enriched_with_derived, "address", split
+    )
+    metric_defaults = {feature: 0.0 for feature in GRAPH_METRIC_COLUMNS}
+
     if not include_wallet_features:
-        return (
-            enriched
-            .merge(coinjoin_features, on="address", how="left")
-            .merge(geolocation_features, on="address", how="left")
-            .fillna(
-                {
-                    "coinjoin_score_sum": 0.0,
-                    "coinjoin_score_avg": 0.0,
-                    "coinjoin_candidate_count": 0.0,
-                    "geolocation_utc_offset": 0.0,
-                    "geolocation_activity_score": 0.0,
-                }
-            )
+        return enriched_with_derived.fillna(
+            {
+                "coinjoin_score_sum": 0.0,
+                "coinjoin_score_avg": 0.0,
+                "coinjoin_candidate_count": 0.0,
+                "geolocation_utc_offset": 0.0,
+                "geolocation_activity_score": 0.0,
+                **metric_defaults,
+            }
         )
 
     # Il wallet clustering fornisce un mapping per split. Oltre alla confidenza
@@ -232,15 +326,13 @@ def _attach_derived_features(
         address_pagerank["address"] = address_pagerank["address"].astype(str)
 
     enriched = (
-        enriched
+        enriched_with_derived
         .merge(wallet_features, on="address", how="left")
         .merge(address_pagerank, on="address", how="left")
     )
 
     return (
         enriched
-        .merge(coinjoin_features, on="address", how="left")
-        .merge(geolocation_features, on="address", how="left")
         .infer_objects(copy=False)
         .fillna(
             {
@@ -258,6 +350,7 @@ def _attach_derived_features(
                 "address_pagerank_basic": 0.0,
                 "address_pagerank_combined": 0.0,
                 "address_pagerank_paper": 0.0,
+                **metric_defaults,
             }
         )
     )
@@ -530,6 +623,22 @@ def aggregate_wallet_graph_inputs(
 
     wallet_features = scoped.groupby("wallet_node", as_index=False).agg(aggregate_spec)
     wallet_features = wallet_features.rename(columns={"wallet_node": "address"})
+
+    # Se il preprocessing è stato eseguito sul grafo wallet, preferiamo le
+    # metriche wallet-level rispetto alla media/somma delle metriche address.
+    wallet_metrics = _read_graph_metrics(split).rename(columns={"node": "address"})
+    wallet_metrics["address"] = wallet_metrics["address"].astype(str)
+    wallet_features = wallet_features.merge(
+        wallet_metrics, on="address", how="left", suffixes=("", "_wallet")
+    )
+    for feature in GRAPH_METRIC_COLUMNS:
+        wallet_feature = f"{feature}_wallet"
+        if wallet_feature in wallet_features:
+            available = wallet_features[wallet_feature].notna()
+            wallet_features.loc[available, feature] = wallet_features.loc[
+                available, wallet_feature
+            ]
+            wallet_features = wallet_features.drop(columns=[wallet_feature])
 
     # La durata di attività del wallet è la durata dell'unione temporale dei
     # suoi address, non la somma delle durate dei singoli address.

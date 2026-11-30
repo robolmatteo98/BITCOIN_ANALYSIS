@@ -27,7 +27,7 @@ def add_sink_nodes(links, nodes):
     sink_nodes = sink_only_nodes.map(lambda node: (node, [])) # costruisce [(nodo_2, []), ...]
     return links.union(sink_nodes).cache() # [(nodo_1, [(dst_1, value_1), ...]), (dst_2, []), ...]
 
-def run_pagerank(edges_rdd, iterations, damping, time_bounds=None):
+def run_pagerank(edges_rdd, iterations, damping, time_bounds=None, tolerance=1e-9):
     nodes = edges_rdd.flatMap(lambda edge: [edge["src"], edge["dst"]]).distinct().cache()
     num_nodes = nodes.count()
     # [nodo_1, ... nodo_n]
@@ -64,11 +64,20 @@ def run_pagerank(edges_rdd, iterations, damping, time_bounds=None):
         base_term = (1.0 - damping) + damping * dangling_mass
         # VALUE
         
-        ranks = (
+        next_ranks = (
             prima_parte_formula
             .leftOuterJoin(seconda_parte_formula)
             .mapValues(lambda formula: base_term * formula[0] + damping * (formula[1] or 0.0))
+            .cache()
         )
+        delta = ranks.join(next_ranks).values().map(
+            lambda pair: abs(pair[0] - pair[1])
+        ).max()
+        ranks.unpersist()
+        joined.unpersist()
+        ranks = next_ranks
+        if delta <= tolerance:
+            break
         # [(nodo_1, rank_1), ... (nodo_n, rank_n)]
 
     return ranks

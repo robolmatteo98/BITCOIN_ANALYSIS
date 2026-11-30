@@ -13,7 +13,7 @@ from entity_clustering import (
     complete_mapping_with_observed_addresses,
     extend_entity_clusters,
 )
-from report_writer import write_manifest, write_split
+from report_writer import write_coinjoin_split, write_manifest, write_split
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +101,13 @@ def main() -> int:
         analysis_mapping,
         analysis_evidence,
         conflicts,
+    )
+    coinjoin_reports = ROOT / "07_reports" / "pre-processing" / "coinjoin"
+    write_coinjoin_split(
+        coinjoin_reports, "history", history_coinjoin
+    )
+    write_coinjoin_split(
+        coinjoin_reports, "analysis", analysis_coinjoin
     )
     write_manifest(
         args.output_dir,

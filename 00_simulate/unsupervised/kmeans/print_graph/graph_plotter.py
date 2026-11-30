@@ -12,19 +12,46 @@ import networkx as nx
 import torch
 from matplotlib.lines import Line2D
 
+MAX_LAYOUT_NODES = 1000
+
 
 def plot_clustered_graph(data, assignments: torch.Tensor, output: str | Path, title: str = "Grafo degli indirizzi clusterizzati", seed: int = 42) -> Path:
     """Salva il grafo degli archi osservati con colori per cluster."""
     if len(assignments) != len(data.node_names):
         raise ValueError("assignments deve avere un valore per ogni nodo")
 
-    graph = nx.Graph()
-    graph.add_nodes_from(range(len(data.node_names)))
+    full_graph = nx.Graph()
+    full_graph.add_nodes_from(range(len(data.node_names)))
     edges = data.positive_edges.detach().cpu().T.tolist()
-    graph.add_edges_from((int(source), int(target)) for source, target in edges)
+    full_graph.add_edges_from((int(source), int(target)) for source, target in edges)
 
-    positions = nx.spring_layout(graph, seed=seed)
-    values = assignments.detach().cpu().tolist()
+    sampled = len(full_graph) > MAX_LAYOUT_NODES
+    if sampled:
+        # Il layout spring è quadratico/costoso sui grafi grandi. Manteniamo
+        # per la figura i nodi con grado maggiore, senza modificare il grafo
+        # usato dal training o le assegnazioni salvate nel report.
+        selected_nodes = {
+            node
+            for node, _ in sorted(
+                full_graph.degree, key=lambda item: item[1], reverse=True
+            )[:MAX_LAYOUT_NODES]
+        }
+        graph = full_graph.subgraph(selected_nodes).copy()
+        print(
+            f"Visualizzazione grafo: uso un campione dei {len(graph)} nodi "
+            f"con grado maggiore su {len(full_graph)}.",
+            flush=True,
+        )
+    else:
+        graph = full_graph
+
+    positions = nx.spring_layout(
+        graph,
+        seed=seed,
+        iterations=30 if sampled else 50,
+    )
+    all_values = assignments.detach().cpu().tolist()
+    values = [all_values[node] for node in graph.nodes]
     cluster_ids = sorted(set(int(value) for value in values))
     palette = plt.get_cmap("tab10")
     colors = {
@@ -33,18 +60,28 @@ def plot_clustered_graph(data, assignments: torch.Tensor, output: str | Path, ti
     }
     node_colors = [colors[int(value)] for value in values]
 
-    figure_size = max(12.0, min(24.0, 8.0 + len(data.node_names) / 20.0))
+    figure_size = max(12.0, min(24.0, 8.0 + len(graph) / 20.0))
     figure, axis = plt.subplots(figsize=(figure_size, figure_size))
     nx.draw_networkx_edges(graph, positions, ax=axis, edge_color="#999999", alpha=0.35, width=0.8, arrows=False)
     nx.draw_networkx_nodes(graph, positions, ax=axis, node_color=node_colors, node_size=350, edgecolors="white", linewidths=0.7)
-    labels = {index: str(address) for index, address in enumerate(data.node_names)}
-    nx.draw_networkx_labels(graph, positions, labels=labels, ax=axis, font_size=6, bbox={"facecolor": "white", "alpha": 0.65, "edgecolor": "none", "pad": 0.2})
+    if not sampled:
+        labels = {
+            index: str(data.node_names[index])
+            for index in graph.nodes
+        }
+        nx.draw_networkx_labels(
+            graph, positions, labels=labels, ax=axis, font_size=6,
+            bbox={"facecolor": "white", "alpha": 0.65,
+                  "edgecolor": "none", "pad": 0.2},
+        )
 
     legend = []
     for cluster_id in cluster_ids:
         label = "coinbase-like" if cluster_id == -1 else f"cluster {cluster_id}"
         legend.append(Line2D([0], [0], marker="o", color="w", label=label, markerfacecolor=colors[cluster_id], markersize=9))
     axis.legend(handles=legend, loc="upper left", title="Cluster")
+    if sampled:
+        title = f"{title} (campione dei nodi con grado maggiore)"
     axis.set_title(title)
     axis.axis("off")
     figure.tight_layout()

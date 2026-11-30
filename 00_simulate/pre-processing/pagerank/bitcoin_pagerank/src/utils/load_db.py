@@ -117,6 +117,7 @@ def load_db_edges(
                     skipped_self_loops += 1
                     continue
                 edges.append({
+                    "tx_id": int(_),
                     "src": src,
                     "dst": dst,
                     "value_sat": _to_satoshis(amount),

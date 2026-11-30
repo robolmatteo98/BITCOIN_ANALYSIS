@@ -48,17 +48,31 @@ ADDRESS_PAGERANK_FEATURE_NAMES = [
     "address_pagerank_basic", "address_pagerank_combined", "address_pagerank_paper",
 ]
 
+GRAPH_METRIC_FEATURE_NAMES = [
+    "hits_hub_score", "hits_authority_score",
+    "community_size", "community_conductance",
+    "community_internal_weight", "community_boundary_weight",
+    "community_bridge_score",
+    "utxo_spent_count", "utxo_mean_lifetime_days",
+    "utxo_median_lifetime_days", "utxo_max_lifetime_days",
+    "utxo_coin_days_destroyed",
+    "motif_many_to_one_sent", "motif_one_to_many_sent",
+    "motif_many_to_many_sent", "motif_many_to_one_received",
+    "motif_one_to_many_received", "motif_many_to_many_received",
+    "motif_transactions_as_source", "motif_transactions_as_destination",
+]
+
 
 def feature_names_for_mode(graph_mode: str) -> list[str]:
     """Restituisce le feature coerenti con la granularità del grafo."""
     if graph_mode == "address_wallet_feature":
         graph_mode = "address_wallet"
     if graph_mode == "address":
-        return BASE_FEATURE_NAMES + ADDRESS_PAGERANK_FEATURE_NAMES
+        return BASE_FEATURE_NAMES + ADDRESS_PAGERANK_FEATURE_NAMES + GRAPH_METRIC_FEATURE_NAMES
     if graph_mode == "address_wallet":
-        return BASE_FEATURE_NAMES + WALLET_FEATURE_NAMES + ADDRESS_PAGERANK_FEATURE_NAMES
+        return BASE_FEATURE_NAMES + WALLET_FEATURE_NAMES + ADDRESS_PAGERANK_FEATURE_NAMES + GRAPH_METRIC_FEATURE_NAMES
     if graph_mode == "wallet":
-        return BASE_FEATURE_NAMES + WALLET_FEATURE_NAMES
+        return BASE_FEATURE_NAMES + WALLET_FEATURE_NAMES + GRAPH_METRIC_FEATURE_NAMES
     raise ValueError(
         "graph_mode deve essere 'address', 'address_wallet' oppure 'wallet'"
     )
@@ -110,6 +124,16 @@ def _standardize(values: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         "wallet_internal_activity_ratio",
         "wallet_pagerank_basic", "wallet_pagerank_combined", "wallet_pagerank_paper",
         "address_pagerank_basic", "address_pagerank_combined", "address_pagerank_paper",
+        "hits_hub_score", "hits_authority_score", "community_size",
+        "community_conductance", "community_internal_weight",
+        "community_boundary_weight", "community_bridge_score",
+        "utxo_spent_count", "utxo_mean_lifetime_days",
+        "utxo_median_lifetime_days", "utxo_max_lifetime_days",
+        "utxo_coin_days_destroyed", "motif_many_to_one_sent",
+        "motif_one_to_many_sent", "motif_many_to_many_sent",
+        "motif_many_to_one_received", "motif_one_to_many_received",
+        "motif_many_to_many_received", "motif_transactions_as_source",
+        "motif_transactions_as_destination",
     ]
     for column in non_negative_columns:
         if column in transformed:
@@ -176,7 +200,7 @@ def build_graph_data(
     address_features: pd.DataFrame,
     seed: int = 42,
     graph_mode: str = "address_wallet",
-    matrix_format: str = "dense",
+    matrix_format: str = "sparse",
 ) -> GraphData:
     """Costruisce GraphData v1 usando feature SQL dello stesso campione."""
     if graph_mode == "address_wallet_feature":
