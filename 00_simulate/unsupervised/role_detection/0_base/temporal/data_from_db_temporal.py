@@ -10,7 +10,7 @@ import pandas as pd
 import psycopg2
 from dotenv import find_dotenv, load_dotenv
 
-from .graph_builder import GraphData, build_graph_data
+from role_detection.0_base.graph_builder import GraphData, build_graph_data
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -39,6 +39,7 @@ def _database_connection(database: str | None = None):
 
 def load_transactions(database: str | None = None, limit: int = 1000) -> pd.DataFrame:
     """Carica le prime ``limit`` transazioni con flussi address → address."""
+    
     if limit < 1:
         raise ValueError("limit deve essere positivo")
 
@@ -69,8 +70,11 @@ def load_transactions(database: str | None = None, limit: int = 1000) -> pd.Data
         with connection.cursor() as cursor:
             cursor.execute(query, (limit,))
             values = cursor.fetchall()
+
+            # estraggo i nomi delle colonne
             columns = [description[0] for description in cursor.description]
 
+    # il dataframe viene costruito con i nomi che ho ricavato da db
     return pd.DataFrame(values, columns=columns)
 
 

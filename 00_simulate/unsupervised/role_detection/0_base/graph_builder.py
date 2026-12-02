@@ -43,18 +43,19 @@ def _sample_negative_edges(
     return torch.tensor(sorted(negative), dtype=torch.long).T.contiguous()
 
 
+# node_names: viene passato solo per il db statico
 def build_graph_data(
     transactions: Iterable[tuple[str, str, float, object]],
     node_names: Iterable[str] | None = None,
     seed: int = 42,
 ) -> GraphData:
     """Costruisce GraphData da tuple ``(source, destination, amount, time)``."""
+
     transactions = list(transactions)
     if not transactions:
         raise ValueError("nessuna transazione utilizzabile")
 
-    # Creo la lista dei nodi. Nel dataset statico arriva da NODE_NAMES; nel
-    # dataset DB viene ricavata dagli indirizzi source e destination.
+    # Creo la lista dei nodi, ricavata dagli indirizzi source e destination di transactions
     names = list(node_names) if node_names is not None else []
     for source, target, _, _ in transactions:
         if source not in names:
@@ -62,12 +63,14 @@ def build_graph_data(
         if target not in names:
             names.append(target)
 
+    # converto in stringa
     names = [str(name) for name in names]
+
+    # costruisce la corrispondenza tra nome del nodo e indice numerico
     node_to_id = {name: index for index, name in enumerate(names)}
     num_nodes = len(names)
 
-    # Creo una lista di indici = nodo e una matrice di adiacenza inizialmente
-    # tutta a zero.
+    # Creo una matrice di adiacenza inizialmente tutta a zero.
     adjacency = torch.zeros(num_nodes, num_nodes, dtype=torch.float32)
 
     # Vettori con caratteristiche strutturali per ogni nodo.
@@ -94,8 +97,8 @@ def build_graph_data(
         incoming_counterparties[target].add(source)
         positive_pairs.add((source, target))
 
-    # Normalizzo con log1p le feature di grado e importo per evitare che i
-    # valori molto grandi dominino il modello.
+    # Normalizzo con log1p le feature di grado e importo per evitare che i valori molto grandi dominino il modello.
+    # In questo caso ogni features viene aggregata in un'unica riga che rappresenta il nodo
     structural_features = torch.stack(
         [
             torch.log1p(in_degree),
@@ -114,26 +117,26 @@ def build_graph_data(
         dim=1,
     )
 
+    # ottengo il massimo di ogni colonna
     feature_max = structural_features.max(dim=0, keepdim=True).values
+
+    # Evita una divisione per zero e poi divide ogni colonna per il suo relativo massimale
     feature_max = torch.where(
         feature_max > 0, feature_max, torch.ones_like(feature_max)
     )
     features = structural_features / feature_max
 
     # P[dest, source]: matrice usata dalla GCN per aggregare i vicini entranti.
-    # La trasposta mantiene la stessa convenzione del dataset statico, poi
-    # aggiungiamo l'identità per includere le feature del nodo stesso.
+    # La trasposta mantiene la stessa convenzione del dataset statico, poi aggiungiamo l'identità per includere le feature del nodo stesso.
     propagation = adjacency.T + torch.eye(num_nodes)
     propagation = propagation / propagation.sum(dim=1, keepdim=True)
 
-    # Gli archi positivi vengono deduplicati: più flussi tra la stessa coppia
-    # di nodi rappresentano comunque un solo arco per il training del GAE.
+    # Gli archi positivi vengono deduplicati: più flussi tra la stessa coppia di nodi rappresentano comunque un solo arco per il training del GAE.
     positive_edges = torch.tensor(
         sorted(positive_pairs), dtype=torch.long
     ).T.contiguous()
 
-    # Genero tanti archi negativi quanti sono i positivi, evitando self-loop e
-    # coppie già presenti nel grafo.
+    # Genero tanti archi negativi quanti sono i positivi, evitando self-loop e coppie già presenti nel grafo.
     negative_edges = _sample_negative_edges(
         num_nodes, positive_pairs, positive_edges.shape[1], seed
     )

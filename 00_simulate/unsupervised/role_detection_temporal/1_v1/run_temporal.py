@@ -15,8 +15,9 @@ if str(UNSUPERVISED_ROOT) not in sys.path:
     sys.path.insert(0, str(UNSUPERVISED_ROOT))
 
 from kmeans import kmeans_fit, kmeans_predict  # noqa: E402
-from role_detection.gae_autoencoder.config import set_seed  # noqa: E402
-from role_detection.gae_autoencoder.training import train_model  # noqa: E402
+from role_detection.utils.random_utils import set_seed  # noqa: E402
+from role_detection.utils.gae_autoencoder.training import train_model  # noqa: E402
+from role_detection.utils.gae_autoencoder.model_runner import train_and_encode_models  # noqa: E402
 from kmeans.print_graph import (  # noqa: E402
     plot_clustered_graph,
     plot_embedding_clusters,
@@ -32,7 +33,7 @@ from .data_from_db import (  # noqa: E402
     summarize_wallet_graph,
 )
 from .graph_builder import build_graph_data  # noqa: E402
-from role_detection.report_paths import (  # noqa: E402
+from role_detection_temporal.report_paths import (  # noqa: E402
     analysis_artifact_path,
     normalize_graph_mode,
     split_report_paths,
@@ -75,10 +76,6 @@ def parse_args() -> argparse.Namespace:
             "grafo address, address con feature wallet oppure wallet "
             "(default: address_wallet_feature)"
         ),
-    )
-    parser.add_argument(
-        "--architecture", choices=("gcn", "gat", "both"), default="both",
-        help="encoder da usare; both esegue GCN e GAT (default: both)",
     )
     parser.add_argument(
         "--matrix-format", choices=("dense", "sparse"), default="sparse",
@@ -130,12 +127,10 @@ def _temporal_assignments(
     return assignments
 
 
-def _run_pipeline(args: argparse.Namespace) -> int:
-    architecture_suffix = (
-        f"_{args.architecture}" if getattr(args, "_all_architectures", False) else ""
-    )
+def _run_pipeline(args: argparse.Namespace, model_name: str) -> int:
+    model_suffix = f"_{model_name}"
     tag_suffix = f"_{args.run_tag}" if args.run_tag else ""
-    output_suffix = f"{architecture_suffix}{tag_suffix}"
+    output_suffix = f"{model_suffix}{tag_suffix}"
     report_filename = f"temporal{output_suffix}.json"
     report_paths = split_report_paths("v1", args.graph_mode, report_filename)
     if args.output is not None:
@@ -277,15 +272,13 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     print(f"Feature per nodo: {len(history_data.feature_names)}")
     print("\nTraining esclusivamente sullo storico...")
 
-    # Il modello impara i pesi solo dal grafo storico.
-    model = train_model(history_data, architecture=args.architecture)
-    model.eval()
-
-    # Faccio l'encode finale dello storico e della finestra, con i valori dei pesi aggiornati grazie al training effettuato sullo storico
-    # Questo permette di calcolare embedding anche per indirizzi nuovi.
-    with torch.no_grad():
-        history_embeddings = model.encode(history_data.X, history_data.P)
-        analysis_embeddings = model.encode(analysis_data.X, analysis_data.P)
+    model_run = train_and_encode_models(
+        history_data, seed=args.seed, train_fn=train_model,
+        extra_data=analysis_data, architectures=(model_name,),
+    )[model_name]
+    model = model_run["model"]
+    history_embeddings = model_run["embeddings"]
+    analysis_embeddings = model_run["extra_embeddings"]
 
     # trova indici storici che non sono coinbase
     history_regular_indices = torch.where(history_data.coinbase_nodes == False)[0]
@@ -392,16 +385,14 @@ def _run_pipeline(args: argparse.Namespace) -> int:
             "history_limit": args.history_limit,
             "analysis_limit": len(analysis_ids),
             "seed": args.seed,
-            "architecture": args.architecture,
+            "architecture": model_name,
             "matrix_format": args.matrix_format,
             "graph_mode": args.graph_mode,
             "clusters": best_clusters,
             "cluster_sweep": sweep_results,
             "history_num_nodes": len(history_data.node_names),
             "analysis_num_nodes": len(analysis_data.node_names),
-            "new_analysis_nodes": len(
-                set(analysis_data.node_names) - set(history_data.node_names)
-            ),
+            "new_analysis_nodes": len(set(analysis_data.node_names) - set(history_data.node_names)),
             "analysis_num_edges": int(analysis_data.positive_edges.shape[1]),
             "analysis_coinbase_nodes": int(analysis_data.coinbase_nodes.sum()),
             "embedding_dim": int(analysis_embeddings.shape[1]),
@@ -423,16 +414,15 @@ def _run_pipeline(args: argparse.Namespace) -> int:
 
 def main() -> int:
     args = parse_args()
-    architectures = ("gcn", "gat") if args.architecture == "both" else (args.architecture,)
+    model_gcn = "gcn"
+    model_gat = "gat"
     graph_output = args.graph_output
     cluster_output = args.cluster_output
-    for architecture in architectures:
-        args.architecture = architecture
-        args._all_architectures = len(architectures) > 1
+    for model_name in (model_gcn, model_gat):
         args.graph_output = graph_output
         args.cluster_output = cluster_output
-        print(f"\n===== Role detection temporale {architecture.upper()} =====", flush=True)
-        _run_pipeline(args)
+        print(f"\n===== Role detection temporale {model_name.upper()} =====", flush=True)
+        _run_pipeline(args, model_name)
     return 0
 
 

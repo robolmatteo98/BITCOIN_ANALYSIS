@@ -83,17 +83,17 @@ I report e i grafici vengono salvati separatamente con il suffisso
 ```bash
 # address -> address
 PYTHONPATH=00_simulate/unsupervised \
-python3 -m role_detection.v1.run_temporal \
+python3 -m role_detection_temporal.1_v1.run_temporal \
   --graph-mode address --history-limit 10000 --limit 11000
 
 # address -> address con feature wallet
 PYTHONPATH=00_simulate/unsupervised \
-python3 -m role_detection.v1.run_temporal \
+python3 -m role_detection_temporal.1_v1.run_temporal \
   --graph-mode address_wallet --history-limit 10000 --limit 11000
 
 # wallet -> wallet
 PYTHONPATH=00_simulate/unsupervised \
-python3 -m role_detection.v1.run_temporal \
+python3 -m role_detection_temporal.1_v1.run_temporal \
   --graph-mode wallet --history-limit 10000 --limit 11000
 ```
 
@@ -155,7 +155,7 @@ La modalità temporale si avvia con:
 
 ```bash
 PYTHONPATH=00_simulate/unsupervised \
-python3 -m role_detection.v1.run_temporal \
+python3 -m role_detection_temporal.1_v1.run_temporal \
   --history-limit 10000 \
   --limit 11000
 ```

@@ -17,8 +17,9 @@ if str(UNSUPERVISED_ROOT) not in sys.path:
     sys.path.insert(0, str(UNSUPERVISED_ROOT))
 
 from kmeans import kmeans_assignments  # noqa: E402
-from role_detection.gae_autoencoder.config import set_seed  # noqa: E402
-from role_detection.gae_autoencoder.training import train_model  # noqa: E402
+from role_detection.utils.random_utils import set_seed  # noqa: E402
+from role_detection.utils.gae_autoencoder.training import train_model  # noqa: E402
+from role_detection.utils.gae_autoencoder.model_runner import train_and_encode_models  # noqa: E402
 from kmeans.print_graph import (  # noqa: E402
     plot_clustered_graph,
     plot_embedding_clusters,
@@ -194,26 +195,28 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     print("\nAvvio training role detection v1...")
 
     # Riutilizzo il GAE della baseline: cambia la rappresentazione dei nodi, non l'architettura di apprendimento, così il confronto resta controllato.
-    model = train_model(data, architecture=args.architecture)
-    model.eval()
-    with torch.no_grad():
-        embeddings = model.encode(data.X, data.P)
+    model_run = train_and_encode_models(
+        data, seed=args.seed, train_fn=train_model,
+        architectures=(args.architecture,),
+    )[args.architecture]
+    model = model_run["model"]
+    embeddings = model_run["embeddings"]
 
-        print(f"Embedding: {tuple(embeddings.shape)}")
-        print(
-            "Esempio embedding nodo 0: "
-            f"{embeddings[0, :5].tolist()} ..."
-        )
+    print(f"Embedding: {tuple(embeddings.shape)}")
+    print(
+        "Esempio embedding nodo 0: "
+        f"{embeddings[0, :5].tolist()} ..."
+    )
 
-        # Controllo quantitativo della ricostruzione sugli stessi archi usati
-        # dal training. Non è ancora una metrica di generalizzazione.
-        train_pairs = torch.cat([data.positive_edges, data.negative_edges], dim=1)
-        train_logits = model.score(embeddings, train_pairs)
-        train_loss = F.binary_cross_entropy_with_logits(train_logits, data.labels)
-        train_predictions = (torch.sigmoid(train_logits) >= 0.5).float()
-        train_accuracy = (train_predictions == data.labels).float().mean()
-        positive_score = model.score(embeddings, data.positive_edges).mean()
-        negative_score = model.score(embeddings, data.negative_edges).mean()
+    # Controllo quantitativo della ricostruzione sugli stessi archi usati
+    # dal training. Non è ancora una metrica di generalizzazione.
+    train_pairs = torch.cat([data.positive_edges, data.negative_edges], dim=1)
+    train_logits = model.score(embeddings, train_pairs)
+    train_loss = F.binary_cross_entropy_with_logits(train_logits, data.labels)
+    train_predictions = (torch.sigmoid(train_logits) >= 0.5).float()
+    train_accuracy = (train_predictions == data.labels).float().mean()
+    positive_score = model.score(embeddings, data.positive_edges).mean()
+    negative_score = model.score(embeddings, data.negative_edges).mean()
 
     # I nodi coinbase hanno una semantica specifica e non vengono mescolati
     # ai ruoli appresi dal K-Means sugli archi address → address.

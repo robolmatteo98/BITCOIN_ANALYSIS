@@ -10,7 +10,8 @@ DIRECTION_THRESHOLD = 0.20
 
 
 def _feature_index(data) -> dict[str, int]:
-    return {name: index for index, name in enumerate(data.feature_names)}
+    names = getattr(data, "role_feature_names", None) or data.feature_names
+    return {name: index for index, name in enumerate(names)}
 
 
 def _value(means: torch.Tensor, indices: dict[str, int], name: str) -> float:

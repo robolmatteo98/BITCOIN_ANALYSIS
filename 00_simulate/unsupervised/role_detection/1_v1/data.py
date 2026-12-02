@@ -22,3 +22,8 @@ class GraphData:
     role_features: torch.Tensor
     # Maschera dei nodi che hanno ricevuto almeno un output coinbase.
     coinbase_nodes: torch.Tensor
+    # Arcs used by an edge-aware encoder, oriented as (target, source).
+    edge_index: torch.Tensor | None = None
+    edge_attr: torch.Tensor | None = None
+    edge_scaler: object | None = None
+    role_feature_names: list[str] | None = None

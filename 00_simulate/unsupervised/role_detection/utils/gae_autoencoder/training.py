@@ -7,7 +7,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from .config import EPOCHS, HIDDEN_DIM, LATENT_DIM, LEARNING_RATE
+from role_detection.utils.config import EPOCHS, HIDDEN_DIM, LATENT_DIM, LEARNING_RATE
 from .GCN_model import GraphAutoencoder
 from .GAT_model import GraphAttentionAutoencoder
 
@@ -53,6 +53,7 @@ def train_model(
         logits = model.score(Z, edge_index)
 
         # calcola quanto le predizioni del modello sono lontane dalle label corrette
+        # nel caso di unsupervised = l'arco è presente o no nel grafo iniziale?
         loss = criterion(logits, data.labels)
 
         # calcola i gradienti
