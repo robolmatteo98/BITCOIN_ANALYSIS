@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import sys
 from pathlib import Path
+from argparse import Namespace
 
 import torch
 import torch.nn.functional as F
@@ -32,98 +31,39 @@ from .data_from_db import (  # noqa: E402
     load_v1_dataset,
 )
 from .graph_builder import build_graph_data  # noqa: E402
+from .args import parse_args, select_node_features  # noqa: E402
 from role_detection.report_paths import (  # noqa: E402
-    analysis_artifact_path,
+    normal_artifact_path,
+    normal_report_path,
     normalize_graph_mode,
-    split_report_paths,
-    write_split_json,
+    write_json,
 )
 
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--limit", type=int, default=1000,
-        help="numero di transazioni da caricare (default: 1000)",
-    )
-    parser.add_argument(
-        "--history-limit", type=int, default=1000,
-        help="transazioni precedenti usate come contesto (default: 1000)",
-    )
-    parser.add_argument(
-        "--clusters", type=int, default=4,
-        help="numero di cluster K-Means (default: 4)",
-    )
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--run-tag", default=None,
-        help="suffisso aggiuntivo per separare report di esecuzioni diverse",
-    )
-    parser.add_argument(
-        "--graph-mode",
-        choices=("address", "address_wallet_feature", "address_wallet", "wallet"),
-        default="address_wallet_feature",
-        help=(
-            "grafo address, address con feature wallet oppure wallet "
-            "(default: address_wallet_feature)"
-        ),
-    )
-    parser.add_argument(
-        "--architecture", choices=("gcn", "gat", "both"), default="both",
-        help="encoder da usare; both esegue GCN e GAT (default: both)",
-    )
-    parser.add_argument(
-        "--matrix-format", choices=("dense", "sparse"), default="sparse",
-        help="formato della matrice di propagazione (default: sparse)",
-    )
-    parser.add_argument(
-        "--output", type=Path, default=None,
-        help="override opzionale; senza override salva in mode/history e mode/analysis",
-    )
-    parser.add_argument(
-        "--graph-output", type=Path, default=None,
-        help="PNG del grafo colorato per cluster",
-    )
-    parser.add_argument(
-        "--cluster-output", type=Path, default=None,
-        help="PNG della proiezione 2D degli embedding clusterizzati",
-    )
-    return parser.parse_args()
-
-
-def _run_pipeline(args: argparse.Namespace) -> int:
-    architecture_suffix = (
-        f"_{args.architecture}" if getattr(args, "_all_architectures", False) else ""
-    )
+def _run_pipeline(args: Namespace) -> int:
+    architecture_suffix = (f"_{args.architecture}" if getattr(args, "_all_architectures", False) else "")
     tag_suffix = f"_{args.run_tag}" if args.run_tag else ""
     output_suffix = f"{architecture_suffix}{tag_suffix}"
     report_filename = f"report{output_suffix}.json"
-    report_paths = split_report_paths("v1", args.graph_mode, report_filename)
+    report_path = normal_report_path("v1", args.graph_mode, report_filename)
+
     if args.output is not None:
         output = args.output
         if output_suffix:
             output = output.with_name(f"{output.stem}{output_suffix}{output.suffix}")
-        report_paths = {"analysis": output}
+        report_path = output
     if args.graph_output is None:
-        args.graph_output = analysis_artifact_path(
-            "v1", args.graph_mode, f"graph{output_suffix}.png"
-        )
+        args.graph_output = normal_artifact_path("v1", args.graph_mode, f"graph{output_suffix}.png")
     elif output_suffix:
-        args.graph_output = args.graph_output.with_name(
-            f"{args.graph_output.stem}{output_suffix}{args.graph_output.suffix}"
-        )
+        args.graph_output = args.graph_output.with_name(f"{args.graph_output.stem}{output_suffix}{args.graph_output.suffix}")
     if args.cluster_output is None:
-        args.cluster_output = analysis_artifact_path(
-            "v1", args.graph_mode, f"clusters{output_suffix}.png"
-        )
+        args.cluster_output = normal_artifact_path("v1", args.graph_mode, f"clusters{output_suffix}.png")
     elif output_suffix:
-        args.cluster_output = args.cluster_output.with_name(
-            f"{args.cluster_output.stem}{output_suffix}{args.cluster_output.suffix}"
-        )
+        args.cluster_output = args.cluster_output.with_name(f"{args.cluster_output.stem}{output_suffix}{args.cluster_output.suffix}")
+
     args.graph_mode = normalize_graph_mode(args.graph_mode)
-    database = None  # Il loader legge DB_NAME e le credenziali dal .env.
-    if args.limit < 1 or args.history_limit < 0 or args.history_limit > args.limit or args.clusters < 1:
-        raise ValueError("limit e clusters devono essere positivi e history-limit non può superare limit")
+
+    if args.limit < 1 or args.clusters < 1:
+        raise ValueError("limit e clusters devono essere positivi")
 
     set_seed(args.seed)
 
@@ -131,9 +71,8 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     # il caricamento, così il database resta una sorgente unica.
     print("Caricamento transazioni e feature dal database...", flush=True)
     flows, address_features = load_v1_dataset(
-        database,
-        args.limit,
-        history_limit=args.history_limit,
+        limit=args.limit,
+        history_limit=0,
         include_wallet_features=args.graph_mode != "address",
     )
 
@@ -152,6 +91,13 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         graph_mode=args.graph_mode,
         matrix_format=args.matrix_format,
     )
+    # Il grafo e il clustering usano l'intero campione, mentre le tre
+    # configurazioni selezionano soltanto le colonne fornite alla GNN.
+    data.role_feature_names = list(data.feature_names)
+    selected_features = select_node_features(data.feature_names, args.node_features)
+    selected_indices = [data.feature_names.index(name) for name in selected_features]
+    data.X = data.X[:, selected_indices]
+    data.feature_names = selected_features
 
     coinbase_count = int(data.coinbase_nodes.sum())
     regular_indices = torch.where(~data.coinbase_nodes)[0]
@@ -167,15 +113,9 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         raise ValueError("i cluster K-Means superano il numero di nodi non coinbase")
 
     transaction_ids = sorted(flows.transaction_id.dropna().astype(int).unique().tolist())
-    analysis_start = min(args.history_limit, len(transaction_ids))
-    history_ids = transaction_ids[:analysis_start]
-    analysis_ids = transaction_ids[analysis_start:]
 
-    print(f"Cutoff totale transazioni: {args.limit}")
-    print(f"Contesto storico richiesto: {args.history_limit}")
-    print(f"Transazioni totali caricate: {len(transaction_ids)}")
-    print(f"Transazioni di contesto: {len(history_ids)}")
-    print(f"Transazioni di analisi: {len(analysis_ids)}")
+    print(f"Transazioni richieste: {args.limit}")
+    print(f"Transazioni usate per training e analisi: {len(transaction_ids)}")
     print(f"Flussi caricati: {len(flows)}")
     print(f"Righe coinbase nel campione: {int(flows['is_coinbase'].fillna(False).sum())}")
     print(f"Livello grafo: {args.graph_mode}")
@@ -258,14 +198,15 @@ def _run_pipeline(args: argparse.Namespace) -> int:
     report = {
         "experiment": {
             "database": "from_env",
-            "history_limit": args.history_limit,
-            "analysis_limit": len(analysis_ids),
-            "history_transaction_ids": history_ids,
-            "analysis_transaction_ids": analysis_ids,
+            "mode": "normal",
+            "limit": args.limit,
+            "transaction_count": len(transaction_ids),
             "seed": args.seed,
             "architecture": args.architecture,
             "matrix_format": args.matrix_format,
             "graph_mode": args.graph_mode,
+            "node_feature_mode": args.node_features,
+            "node_feature_names": data.feature_names,
             "clusters": args.clusters,
             "feature_names": data.feature_names,
             "num_nodes": len(data.node_names),
@@ -285,10 +226,8 @@ def _run_pipeline(args: argparse.Namespace) -> int:
         "assignments": assignments.detach().cpu().tolist(),
         "roles": {str(cluster_id): result for cluster_id, result in roles.items()},
     }
-    write_split_json(report, report_paths)
-    print("\nReport salvati in:")
-    for path in report_paths.values():
-        print(f"  {path}")
+    write_json(report, report_path)
+    print(f"\nReport salvato in: {report_path}")
 
     return 0
 

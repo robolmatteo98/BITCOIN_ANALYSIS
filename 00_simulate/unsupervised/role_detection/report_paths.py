@@ -26,8 +26,27 @@ def analysis_artifact_path(version: str, mode: str, filename: str) -> Path:
     return REPORT_ROOT / version / report_mode(mode) / "analysis" / filename
 
 
+def normal_report_path(version: str, mode: str, filename: str) -> Path:
+    """Percorso di un report prodotto su un unico campione completo."""
+    return REPORT_ROOT / version / report_mode(mode) / filename
+
+
+def normal_artifact_path(version: str, mode: str, filename: str) -> Path:
+    """Percorso di un artefatto prodotto dalla modalità normale."""
+    return REPORT_ROOT / version / report_mode(mode) / filename
+
+
 def write_split_json(report: dict[str, Any], paths: dict[str, Path]) -> None:
     payload = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     for path in paths.values():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(payload, encoding="utf-8")
+
+
+def write_json(report: dict[str, Any], path: Path) -> None:
+    """Scrive un solo report per la modalità normale, senza split temporali."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )

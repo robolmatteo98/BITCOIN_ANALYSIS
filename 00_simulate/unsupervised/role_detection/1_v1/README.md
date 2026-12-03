@@ -70,6 +70,26 @@ La pipeline supporta tre rappresentazioni:
 La modalità predefinita è `address_wallet_feature`. Il vecchio nome
 `address_wallet` resta accettato come alias.
 
+## Modalità normale
+
+La modalità normale usa un unico campione: le stesse transazioni vengono
+utilizzate per costruire il grafo, addestrare il modello e calcolare gli
+embedding e i cluster. Non produce partizioni `history` e `analysis`.
+
+Lo script dedicato esegue il preprocessing richiesto e prova entrambe le
+rappresentazioni wallet (`address_wallet_feature` e `wallet`) con i tre livelli
+`minimal`, `light` e `rich`, sempre con GCN e GAT:
+
+```bash
+bash 11_script/run_role_detection_v1_normal.sh \
+  --limit 20000
+```
+
+Il cutoff tecnico del preprocessing è interno allo script e non viene esposto
+come parametro della role detection. Non viene usato per separare il training:
+la role detection usa tutto il campione. I report normali vengono salvati direttamente
+in `07_reports/unsupervised/role_detection/v1/<graph_mode>/`.
+
 La matrice di propagazione del grafo usa di default il formato `sparse`, che
 memorizza soltanto gli archi e i self-loop presenti invece di allocare tutta
 una matrice `N x N`. Per usare esplicitamente la rappresentazione densa è
@@ -129,7 +149,7 @@ Dalla root del progetto:
 
 ```bash
 PYTHONPATH=00_simulate/unsupervised \
-python3 -m role_detection.v1.run \
+python3 -m role_detection.1_v1.run \
   --history-limit 10000 \
   --limit 11000
 ```
