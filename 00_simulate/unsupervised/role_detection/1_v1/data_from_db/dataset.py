@@ -9,62 +9,41 @@ from .common import _database_connection
 from .derived_features import _attach_derived_features
 
 def load_v1_dataset(
-    database: str | None = None,
     limit: int = 1000,
-    history_limit: int = 0,
     include_features: bool = True,
     include_wallet_features: bool = True,
-    transaction_ids: list[int] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Carica il dataset della v1 usando una finestra coerente.
 
     Quando ``transaction_ids`` è valorizzato, la selezione arriva dal manifest
     del wallet clustering e non viene ricostruita da una seconda query SQL.
     """
-    if limit < 1 or history_limit < 0 or history_limit > limit:
-        raise ValueError(
-            "limit deve essere positivo e history_limit deve stare tra 0 e limit"
-        )
+    if limit < 1:
+        raise ValueError("limit deve essere positivo")
 
-    if transaction_ids is not None:
-        transaction_ids = [int(value) for value in transaction_ids]
-        if len(transaction_ids) != limit:
-            raise ValueError(
-                "il manifest contiene un numero di transazioni diverso da --limit"
+    selected_transactions_sql = """
+        SELECT DISTINCT t.id AS transaction_id
+        FROM transaction t
+        JOIN tx_output output
+            ON output.fk_transaction_id = t.id
+        JOIN address output_address
+            ON output_address.id = output.fk_address_id
+        WHERE t.n_inputs = 0
+            OR EXISTS (
+                SELECT 1
+                FROM tx_input input_row
+                JOIN tx_output previous_output
+                    ON previous_output.fk_transaction_id = input_row.prev_transaction_id
+                    AND previous_output.n = input_row.prev_vout
+                JOIN address input_address
+                    ON input_address.id = previous_output.fk_address_id
+                WHERE input_row.fk_transaction_id = t.id
             )
+        ORDER BY t.id
+        LIMIT %s
+    """
+    selected_transactions_params = (limit,)
 
-    if transaction_ids is None:
-        selected_transactions_sql = """
-            SELECT DISTINCT t.id AS transaction_id
-            FROM transaction t
-            JOIN tx_output output
-              ON output.fk_transaction_id = t.id
-            JOIN address output_address
-              ON output_address.id = output.fk_address_id
-            WHERE t.n_inputs = 0
-               OR EXISTS (
-                    SELECT 1
-                    FROM tx_input input_row
-                    JOIN tx_output previous_output
-                      ON previous_output.fk_transaction_id = input_row.prev_transaction_id
-                     AND previous_output.n = input_row.prev_vout
-                    JOIN address input_address
-                      ON input_address.id = previous_output.fk_address_id
-                    WHERE input_row.fk_transaction_id = t.id
-               )
-            ORDER BY t.id
-            LIMIT %s
-        """
-        selected_transactions_params = (limit,)
-    else:
-        # Il manifest è la sorgente di verità: gli ID sono già stati scelti
-        # dalla pipeline wallet sulla stessa finestra history/analysis.
-        selected_transactions_sql = "SELECT unnest(%s::bigint[]) AS transaction_id"
-        selected_transactions_params = (transaction_ids,)
-
-    # Seleziono contesto + finestra in ordine di transaction.id. La selezione
-    # include anche le coinbase, purché abbiano almeno un output decodificato.
-    # Nessun dato successivo al cutoff entra nel DB.
     flows_query = f"""
         WITH selected_transactions AS ({selected_transactions_sql})
         SELECT f.from_address, f.to_address, f.flow_amount, f.time,
@@ -79,7 +58,7 @@ def load_v1_dataset(
         ORDER BY t.id, f.from_address, f.to_address
     """
 
-    with _database_connection(database) as connection:
+    with _database_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(flows_query, selected_transactions_params)
             flow_values = cursor.fetchall()
@@ -107,8 +86,4 @@ def load_v1_dataset(
     # flows = una riga per ogni flusso address → address
     # features = una riga per ogni address
     features = pd.DataFrame(feature_values, columns=feature_columns)
-    return flows, _attach_derived_features(
-        flows, features, include_wallet_features=include_wallet_features
-    )
-
-
+    return flows, _attach_derived_features(flows, features, include_wallet_features=include_wallet_features)

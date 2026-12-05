@@ -29,6 +29,7 @@ BASE_FEATURE_NAMES = [
 ]
 
 WALLET_FEATURE_NAMES = [
+    "wallet_transaction_count",
     "wallet_cluster_size", "wallet_confidence", "wallet_is_singleton",
     "wallet_internal_transaction_count", "wallet_internal_amount",
     "wallet_internal_activity_ratio",
@@ -56,8 +57,6 @@ GRAPH_METRIC_FEATURE_NAMES = [
 
 def feature_names_for_mode(graph_mode: str) -> list[str]:
     """Restituisce le feature coerenti con la granularità del grafo."""
-    if graph_mode == "address_wallet_feature":
-        graph_mode = "address_wallet"
     if graph_mode == "address":
         return BASE_FEATURE_NAMES + ADDRESS_PAGERANK_FEATURE_NAMES + GRAPH_METRIC_FEATURE_NAMES
     if graph_mode == "address_wallet":

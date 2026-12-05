@@ -70,11 +70,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--graph-mode",
-        choices=("address", "address_wallet_feature", "address_wallet", "wallet"),
-        default="address_wallet_feature",
+        choices=("address", "address_wallet", "wallet"),
+        default="address_wallet",
         help=(
             "grafo address, address con feature wallet oppure wallet "
-            "(default: address_wallet_feature)"
+            "(default: address_wallet)"
         ),
     )
     parser.add_argument(

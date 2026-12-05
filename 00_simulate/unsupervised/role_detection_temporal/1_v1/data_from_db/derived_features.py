@@ -11,8 +11,8 @@ from .common import _derived_file
 def _read_graph_metrics(split: str | None) -> pd.DataFrame:
     """Legge le metriche HITS/community/UTXO/motif per il livello disponibile."""
     split_dir = GRAPH_METRICS_REPORTS_ROOT / (split or "analysis")
-    result = pd.DataFrame(columns=["node", *GRAPH_METRIC_COLUMNS])
-    for filename in sorted({filename for filename, _ in GRAPH_METRIC_COLUMNS.values()}):
+    result = pd.DataFrame(columns=["node"])
+    for filename, features in GRAPH_METRICS_BY_FILE.items():
         path = split_dir / filename
         if not path.exists():
             continue
@@ -21,19 +21,13 @@ def _read_graph_metrics(split: str | None) -> pd.DataFrame:
             continue
         selected = values[["node"]].copy()
         selected["node"] = selected["node"].astype(str)
-        for feature, (source_file, source_column) in GRAPH_METRIC_COLUMNS.items():
-            if source_file != filename or source_column not in values:
+        for feature in features:
+            if feature not in values:
                 continue
             selected[feature] = pd.to_numeric(
-                values[source_column], errors="coerce"
+                values[feature], errors="coerce"
             ).fillna(0.0)
-        result = result.merge(selected, on="node", how="outer", suffixes=("", "_new"))
-        for feature in GRAPH_METRIC_COLUMNS:
-            duplicate = f"{feature}_new"
-            if duplicate in result:
-                result[feature] = pd.to_numeric(
-                    result[feature], errors="coerce"
-                ).fillna(result.pop(duplicate))
+        result = result.merge(selected, on="node", how="outer")
     for feature in GRAPH_METRIC_COLUMNS:
         if feature not in result:
             result[feature] = 0.0

@@ -19,7 +19,7 @@ def _standardize(values: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         "first_seen_days", "last_seen_days", "active_span_days", "active_days",
         "activity_count", "coinjoin_score_sum", "coinjoin_score_avg",
         "coinjoin_candidate_count", "geolocation_activity_score",
-        "wallet_cluster_size", "wallet_confidence", "wallet_is_singleton",
+        "wallet_transaction_count", "wallet_cluster_size", "wallet_confidence", "wallet_is_singleton",
         "wallet_internal_transaction_count", "wallet_internal_amount",
         "wallet_internal_activity_ratio",
         "wallet_pagerank_basic", "wallet_pagerank_combined", "wallet_pagerank_paper",

@@ -72,16 +72,12 @@ def _run_pipeline(args: Namespace) -> int:
     print("Caricamento transazioni e feature dal database...", flush=True)
     flows, address_features = load_v1_dataset(
         limit=args.limit,
-        history_limit=0,
         include_wallet_features=args.graph_mode != "address",
     )
 
+    # Nel wallet mode cambiano sia gli archi sia le feature: il costruttore riceve già i DataFrame aggregati e crea un vero wallet -> wallet.
     if args.graph_mode == "wallet":
-        # Nel wallet mode cambiano sia gli archi sia le feature: il costruttore
-        # riceve già i DataFrame aggregati e crea un vero wallet -> wallet.
-        flows, address_features = aggregate_wallet_graph_inputs(
-            flows, address_features, split="analysis"
-        )
+        flows, address_features = aggregate_wallet_graph_inputs(flows, address_features)
 
     # Il costruttore v1 crea la matrice P e le feature del livello richiesto.
     data = build_graph_data(
@@ -91,6 +87,7 @@ def _run_pipeline(args: Namespace) -> int:
         graph_mode=args.graph_mode,
         matrix_format=args.matrix_format,
     )
+
     # Il grafo e il clustering usano l'intero campione, mentre le tre
     # configurazioni selezionano soltanto le colonne fornite alla GNN.
     data.role_feature_names = list(data.feature_names)
@@ -143,10 +140,7 @@ def _run_pipeline(args: Namespace) -> int:
     embeddings = model_run["embeddings"]
 
     print(f"Embedding: {tuple(embeddings.shape)}")
-    print(
-        "Esempio embedding nodo 0: "
-        f"{embeddings[0, :5].tolist()} ..."
-    )
+    print("Esempio embedding nodo 0: " f"{embeddings[0, :5].tolist()} ...")
 
     # Controllo quantitativo della ricostruzione sugli stessi archi usati
     # dal training. Non è ancora una metrica di generalizzazione.
@@ -160,15 +154,12 @@ def _run_pipeline(args: Namespace) -> int:
 
     # I nodi coinbase hanno una semantica specifica e non vengono mescolati
     # ai ruoli appresi dal K-Means sugli archi address → address.
-    assignments = torch.full(
-        (len(data.node_names),), -1, dtype=torch.long, device=embeddings.device
-    )
+    assignments = torch.full((len(data.node_names),), -1, dtype=torch.long, device=embeddings.device)
     if len(regular_indices):
         regular_embeddings = embeddings[regular_indices]
-        regular_assignments = kmeans_assignments(
-            regular_embeddings, n_clusters=regular_clusters
-        )
+        regular_assignments = kmeans_assignments(regular_embeddings, n_clusters=regular_clusters)
         assignments[regular_indices] = regular_assignments
+        
     graph_output = plot_clustered_graph(
         data,
         assignments,
@@ -234,7 +225,11 @@ def _run_pipeline(args: Namespace) -> int:
 
 def main() -> int:
     args = parse_args()
-    architectures = ("gcn", "gat") if args.architecture == "both" else (args.architecture,)
+    architectures = (
+        ("gcn", "gat", "graphsage", "gin")
+        if args.architecture == "both"
+        else (args.architecture,)
+    )
     graph_output = args.graph_output
     cluster_output = args.cluster_output
     for architecture in architectures:

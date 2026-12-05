@@ -19,9 +19,6 @@ def build_graph_data(
     matrix_format: str = "sparse",
 ) -> GraphData:
     """Costruisce GraphData v1 usando feature SQL dello stesso campione."""
-    if graph_mode == "address_wallet_feature":
-        graph_mode = "address_wallet"
-
     # Controllo
     required_flow_columns = {"from_address", "to_address", "flow_amount", "time"}
     missing = required_flow_columns - set(flows.columns)

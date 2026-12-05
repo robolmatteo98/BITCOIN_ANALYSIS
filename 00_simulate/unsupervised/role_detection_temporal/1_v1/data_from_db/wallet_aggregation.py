@@ -6,6 +6,7 @@ import pandas as pd
 
 from .common import *  # noqa: F401,F403
 from .derived_features import _read_graph_metrics
+from .feature_schema import ADDRESS_TO_WALLET_AGGREGATIONS
 
 def aggregate_wallet_graph_inputs(
     flows: pd.DataFrame,
@@ -62,6 +63,22 @@ def aggregate_wallet_graph_inputs(
     internal_flows = wallet_flows[internal_mask].copy()
     external_flows = wallet_flows[~internal_mask].copy()
 
+    # Numero di transazioni distinte a cui ogni wallet partecipa.
+    transaction_participants = pd.concat(
+        [
+            wallet_flows[["transaction_id", "from_address"]].rename(
+                columns={"from_address": "address"}
+            ),
+            wallet_flows[["transaction_id", "to_address"]].rename(
+                columns={"to_address": "address"}
+            ),
+        ],
+        ignore_index=True,
+    ).drop_duplicates()
+    wallet_transaction_counts = transaction_participants.groupby("address")[
+        "transaction_id"
+    ].nunique()
+
     # Ora accorpiamo tutte le transazioni dello stesso wallet-pair.
     pair_aggregation = {"flow_amount": "sum"}
     if "transaction_id" in external_flows.columns:
@@ -84,56 +101,27 @@ def aggregate_wallet_graph_inputs(
     scoped["wallet_node"] = scoped["address"].map(wallet_for)
     scoped = scoped.dropna(subset=["wallet_node"])
 
-    sum_columns = {
-        "received_output_count", "coinbase_received_count",
-        "coinbase_received_amount", "spent_output_count", "unspent_output_count",
-        "total_received", "total_sent", "net_flow", "estimated_balance",
-        "activity_count", "active_days",
-        "coinjoin_score_sum", "coinjoin_candidate_count",
-    }
-    min_columns = {"first_seen"}
-    max_columns = {"last_seen"}
-    ignored_columns = {
-        "address", "wallet_node", "wallet_id",
-        "wallet_cluster_size", "wallet_confidence", "wallet_is_singleton",
-        "wallet_internal_transaction_count", "wallet_internal_amount",
-        "wallet_internal_activity_ratio",
-    }
-    numeric_columns = [
-        column for column in scoped.columns
-        if column not in ignored_columns
-    ]
-
-    aggregate_spec = {}
-    for column in numeric_columns:
+    # Aggrega solo le feature address esplicitamente previste dallo schema.
+    missing = set(ADDRESS_TO_WALLET_AGGREGATIONS) - set(scoped.columns)
+    if missing:
+        raise ValueError(
+            "colonne mancanti nelle feature address per l'aggregazione wallet: "
+            + ", ".join(sorted(missing))
+        )
+    aggregate_spec = dict(ADDRESS_TO_WALLET_AGGREGATIONS)
+    for column in aggregate_spec:
         scoped[column] = pd.to_numeric(scoped[column], errors="coerce")
-        if column in sum_columns:
-            aggregate_spec[column] = "sum"
-        elif column in min_columns:
-            aggregate_spec[column] = "min"
-        elif column in max_columns:
-            aggregate_spec[column] = "max"
-        else:
-            aggregate_spec[column] = "mean"
 
     wallet_features = scoped.groupby("wallet_node", as_index=False).agg(aggregate_spec)
     wallet_features = wallet_features.rename(columns={"wallet_node": "address"})
 
-    # Se il preprocessing è stato eseguito sul grafo wallet, preferiamo le
-    # metriche wallet-level rispetto alla media/somma delle metriche address.
+    # Le metriche del grafo vengono calcolate direttamente sul grafo wallet;
+    # non vengono prima aggregate dalle metriche dei singoli address.
     wallet_metrics = _read_graph_metrics(split).rename(columns={"node": "address"})
     wallet_metrics["address"] = wallet_metrics["address"].astype(str)
     wallet_features = wallet_features.merge(
-        wallet_metrics, on="address", how="left", suffixes=("", "_wallet")
+        wallet_metrics, on="address", how="left"
     )
-    for feature in GRAPH_METRIC_COLUMNS:
-        wallet_feature = f"{feature}_wallet"
-        if wallet_feature in wallet_features:
-            available = wallet_features[wallet_feature].notna()
-            wallet_features.loc[available, feature] = wallet_features.loc[
-                available, wallet_feature
-            ]
-            wallet_features = wallet_features.drop(columns=[wallet_feature])
 
     # La durata di attività del wallet è la durata dell'unione temporale dei
     # suoi address, non la somma delle durate dei singoli address.
@@ -166,6 +154,9 @@ def aggregate_wallet_graph_inputs(
     wallet_features["wallet_is_singleton"] = (
         wallet_features["wallet_cluster_size"] == 1
     ).astype(float)
+    wallet_features["wallet_transaction_count"] = (
+        wallet_features["address"].map(wallet_transaction_counts).fillna(0.0)
+    )
 
     # Le feature interne vengono aggiunte dopo l'aggregazione address-level.
     # Un wallet senza trasferimenti interni riceve zero esplicito.
@@ -187,9 +178,13 @@ def aggregate_wallet_graph_inputs(
     wallet_features["wallet_internal_amount"] = wallet_features[
         "wallet_internal_amount"
     ].fillna(0.0)
-    activity_total = wallet_features.get("activity_count", pd.Series(0.0, index=wallet_features.index))
+    total_transactions = wallet_features["wallet_transaction_count"].where(
+        wallet_features["wallet_transaction_count"] > 0
+    )
     wallet_features["wallet_internal_activity_ratio"] = (
         wallet_features["wallet_internal_transaction_count"]
-        / activity_total.clip(lower=1.0)
+        .div(total_transactions)
+        .fillna(0.0)
+        .clip(upper=1.0)
     )
     return wallet_flows, wallet_features

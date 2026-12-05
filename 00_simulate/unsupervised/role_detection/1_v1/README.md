@@ -67,8 +67,7 @@ La pipeline supporta tre rappresentazioni:
 - `address_wallet`: grafo `address -> address` con feature derivate dai wallet;
 - `wallet`: grafo `wallet -> wallet`, ottenuto aggregando flussi e feature degli address.
 
-La modalità predefinita è `address_wallet_feature`. Il vecchio nome
-`address_wallet` resta accettato come alias.
+La modalità predefinita è `address_wallet`.
 
 ## Modalità normale
 
@@ -77,7 +76,7 @@ utilizzate per costruire il grafo, addestrare il modello e calcolare gli
 embedding e i cluster. Non produce partizioni `history` e `analysis`.
 
 Lo script dedicato esegue il preprocessing richiesto e prova entrambe le
-rappresentazioni wallet (`address_wallet_feature` e `wallet`) con i tre livelli
+rappresentazioni wallet (`address_wallet` e `wallet`) con i tre livelli
 `minimal`, `light` e `rich`, sempre con GCN e GAT:
 
 ```bash
@@ -122,7 +121,7 @@ I report vengono salvati automaticamente in cartelle separate per modalità:
 ```text
 07_reports/unsupervised/role_detection/v1/
 ├── address/{history,analysis}/
-├── address_wallet_feature/{history,analysis}/
+├── address_wallet/{history,analysis}/
 └── wallet/{history,analysis}/
 ```
 

@@ -44,14 +44,14 @@ def calculate_motifs(edges: list[dict[str, object]]) -> list[dict[str, object]]:
 
     metrics: dict[str, dict[str, int]] = defaultdict(
         lambda: {
-            "many_to_one_sent": 0,
-            "one_to_many_sent": 0,
-            "many_to_many_sent": 0,
-            "many_to_one_received": 0,
-            "one_to_many_received": 0,
-            "many_to_many_received": 0,
-            "transactions_as_source": 0,
-            "transactions_as_destination": 0,
+            "motif_many_to_one_sent": 0,
+            "motif_one_to_many_sent": 0,
+            "motif_many_to_many_sent": 0,
+            "motif_many_to_one_received": 0,
+            "motif_one_to_many_received": 0,
+            "motif_many_to_many_received": 0,
+            "motif_transactions_as_source": 0,
+            "motif_transactions_as_destination": 0,
         }
     )
     for groups in transactions.values():
@@ -66,11 +66,11 @@ def calculate_motifs(edges: list[dict[str, object]]) -> list[dict[str, object]]:
         else:
             continue
         for node in groups["src"]:
-            metrics[node][f"{motif}_sent"] += 1
-            metrics[node]["transactions_as_source"] += 1
+            metrics[node][f"motif_{motif}_sent"] += 1
+            metrics[node]["motif_transactions_as_source"] += 1
         for node in groups["dst"]:
-            metrics[node][f"{motif}_received"] += 1
-            metrics[node]["transactions_as_destination"] += 1
+            metrics[node][f"motif_{motif}_received"] += 1
+            metrics[node]["motif_transactions_as_destination"] += 1
 
     return [
         {"node": node, **values}
@@ -148,11 +148,11 @@ def load_utxo_lifetimes(
         coin_days = sum(age * amount for age, amount in values)
         rows.append({
             "node": node,
-            "spent_utxo_count": len(values),
-            "mean_lifetime_days": statistics.fmean(ages),
-            "median_lifetime_days": statistics.median(ages),
-            "max_lifetime_days": max(ages),
-            "coin_days_destroyed": coin_days,
+            "utxo_spent_count": len(values),
+            "utxo_mean_lifetime_days": statistics.fmean(ages),
+            "utxo_median_lifetime_days": statistics.median(ages),
+            "utxo_max_lifetime_days": max(ages),
+            "utxo_coin_days_destroyed": coin_days,
         })
     return rows
 

@@ -10,12 +10,14 @@ import torch.nn as nn
 from role_detection.utils.config import EPOCHS, HIDDEN_DIM, LATENT_DIM, LEARNING_RATE
 from .GCN_model import GraphAutoencoder
 from .GAT_model import GraphAttentionAutoencoder
+from .GraphSAGE_model import GraphSAGEAutoencoder
+from .GIN_model import GINAutoencoder
 
 
 def train_model(
     data: Any,
     architecture: str = "gcn",
-) -> GraphAutoencoder | GraphAttentionAutoencoder:
+) -> GraphAutoencoder | GraphAttentionAutoencoder | GraphSAGEAutoencoder | GINAutoencoder:
 
     # shape[0] = righe, shape[1] = colonne
     if architecture == "gcn":
@@ -24,8 +26,14 @@ def train_model(
         model = GraphAttentionAutoencoder(
             data.X.shape[1], HIDDEN_DIM, LATENT_DIM
         )
+    elif architecture == "graphsage":
+        model = GraphSAGEAutoencoder(data.X.shape[1], HIDDEN_DIM, LATENT_DIM)
+    elif architecture == "gin":
+        model = GINAutoencoder(data.X.shape[1], HIDDEN_DIM, LATENT_DIM)
     else:
-        raise ValueError("architecture deve essere 'gcn' oppure 'gat'")
+        raise ValueError(
+            "architecture deve essere 'gcn', 'gat', 'graphsage' oppure 'gin'"
+        )
 
     # Prepara l'oggetto che verrà richiamato da optimizer.step() che avrà il compito di
     # aggiornare i parametri apprendibili del modello dopo ogni calcolo del gradiente.

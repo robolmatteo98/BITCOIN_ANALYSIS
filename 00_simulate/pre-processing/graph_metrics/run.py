@@ -158,8 +158,8 @@ def calculate_metrics(
         boundary = float(stats.get("boundary_weight", 0.0))
         rows.append({
             "node": node_name,
-            "hub_score": float(hubs.get(node, 0.0)),
-            "authority_score": float(authorities.get(node, 0.0)),
+            "hits_hub_score": float(hubs.get(node, 0.0)),
+            "hits_authority_score": float(authorities.get(node, 0.0)),
             "community_id": community_id,
             "community_size": int(stats.get("node_count", 0)),
             "community_conductance": float(stats.get("conductance", 0.0)),
@@ -167,7 +167,7 @@ def calculate_metrics(
             "weighted_out": weighted_out,
             "community_internal_weight": internal,
             "community_boundary_weight": boundary,
-            "bridge_score": boundary / (internal + boundary) if internal + boundary else 0.0,
+            "community_bridge_score": boundary / (internal + boundary) if internal + boundary else 0.0,
         })
 
     summaries = [community_stats[key] for key in sorted(community_stats)]
@@ -177,8 +177,8 @@ def calculate_metrics(
         "community_count": len(community_stats),
         "hits_iterations": hits_iterations,
         "community_resolution": community_resolution,
-        "top_hubs": sorted(rows, key=lambda row: -float(row["hub_score"]))[:20],
-        "top_authorities": sorted(rows, key=lambda row: -float(row["authority_score"]))[:20],
+        "top_hubs": sorted(rows, key=lambda row: -float(row["hits_hub_score"]))[:20],
+        "top_authorities": sorted(rows, key=lambda row: -float(row["hits_authority_score"]))[:20],
     }
     return rows, summaries, summary
 
@@ -194,9 +194,9 @@ def write_split(
     split_dir = output_dir / split
     split_dir.mkdir(parents=True, exist_ok=True)
     columns = [
-        "node", "hub_score", "authority_score", "community_id", "community_size",
+        "node", "hits_hub_score", "hits_authority_score", "community_id", "community_size",
         "community_conductance", "weighted_in", "weighted_out",
-        "community_internal_weight", "community_boundary_weight", "bridge_score",
+        "community_internal_weight", "community_boundary_weight", "community_bridge_score",
     ]
     with (split_dir / "node_metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns)
@@ -205,8 +205,8 @@ def write_split(
     with (split_dir / "communities.json").open("w", encoding="utf-8") as handle:
         json.dump(communities, handle, indent=2, ensure_ascii=False)
     top = {
-        "hubs": sorted(rows, key=lambda row: -float(row["hub_score"]))[:top_n],
-        "authorities": sorted(rows, key=lambda row: -float(row["authority_score"]))[:top_n],
+        "hubs": sorted(rows, key=lambda row: -float(row["hits_hub_score"]))[:top_n],
+        "authorities": sorted(rows, key=lambda row: -float(row["hits_authority_score"]))[:top_n],
     }
     with (split_dir / "top_nodes.json").open("w", encoding="utf-8") as handle:
         json.dump(top, handle, indent=2, ensure_ascii=False)

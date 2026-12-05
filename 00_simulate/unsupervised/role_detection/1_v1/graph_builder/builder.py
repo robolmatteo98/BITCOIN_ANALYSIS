@@ -19,10 +19,8 @@ def build_graph_data(
     matrix_format: str = "sparse",
 ) -> GraphData:
     """Costruisce GraphData v1 usando feature SQL dello stesso campione."""
-    if graph_mode == "address_wallet_feature":
-        graph_mode = "address_wallet"
 
-    # Controllo
+    # Controllo flows
     required_flow_columns = {"from_address", "to_address", "flow_amount", "time"}
     missing = required_flow_columns - set(flows.columns)
     if missing:
@@ -34,7 +32,8 @@ def build_graph_data(
             "mancano le feature scoped degli indirizzi: verificare "
             "address_feature_summary_for_transactions"
         )
-    
+
+    # Controllo address features
     required_scoped_columns = {
         "address", "received_output_count", "spent_output_count",
         "coinbase_received_count", "coinbase_received_amount",
@@ -44,10 +43,7 @@ def build_graph_data(
     }
     missing_scoped_columns = required_scoped_columns - set(address_features.columns)
     if missing_scoped_columns:
-        raise ValueError(
-            "colonne mancanti nelle feature scoped: "
-            + ", ".join(sorted(missing_scoped_columns))
-        )
+        raise ValueError("colonne mancanti nelle feature scoped: " + ", ".join(sorted(missing_scoped_columns)))
 
     # Queste feature arrivano dalla funzione SQL parametrica e sono già limitate agli stessi transaction_id del campione.
     scoped = address_features.copy()

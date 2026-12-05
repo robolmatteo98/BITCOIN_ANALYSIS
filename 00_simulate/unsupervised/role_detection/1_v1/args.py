@@ -32,15 +32,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--graph-mode",
-        choices=("address", "address_wallet_feature", "address_wallet", "wallet"),
-        default="address_wallet_feature",
+        choices=("address", "address_wallet", "wallet"),
+        default="address_wallet",
         help=(
             "grafo address, address con feature wallet oppure wallet "
-            "(default: address_wallet_feature)"
+            "(default: address_wallet)"
         ),
     )
     parser.add_argument(
-        "--architecture", choices=("gcn", "gat", "both"), default="both",
+        "--architecture",
+        choices=("gcn", "gat", "graphsage", "gin", "both"),
+        default="both",
         help="encoder da usare; both esegue GCN e GAT (default: both)",
     )
     parser.add_argument(
