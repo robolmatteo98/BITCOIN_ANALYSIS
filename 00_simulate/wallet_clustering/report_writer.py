@@ -58,23 +58,36 @@ def write_manifest(
     output_dir: Path,
     database: str | None,
     transaction_ids: list[int],
-    history_limit: int,
+    fit_ids: list[int],
+    evaluation_ids: list[int],
+    requested_regular_limit: int,
+    start_position: int = 0,
+    requested_fit_limit: int | None = None,
 ) -> None:
     """Salva la finestra esatta usata per costruire i wallet.
 
     Il manifest evita che le pipeline successive ricostruiscano una finestra
-    simile ma non identica usando query SQL differenti.
+    simile ma non identica usando query SQL differenti. ``requested_regular_limit``
+    conserva il numero di transazioni non-coinbase richieste, mentre ``limit``
+    rappresenta il numero totale di transazioni presenti nel manifest.
     """
-    history_ids = transaction_ids[:history_limit]
-    analysis_ids = transaction_ids[history_limit:]
     manifest = {
         "database": database or "from_env",
         "limit": len(transaction_ids),
-        "history_limit": history_limit,
-        "analysis_limit": len(analysis_ids),
+        "requested_regular_limit": requested_regular_limit,
+        "start_position": start_position,
+        "requested_fit_limit": requested_fit_limit if requested_fit_limit is not None else len(fit_ids),
+        "fit_limit": len(fit_ids),
+        "evaluation_limit": len(evaluation_ids),
         "transaction_ids": transaction_ids,
-        "history_transaction_ids": history_ids,
-        "analysis_transaction_ids": analysis_ids,
+        "fit_transaction_ids": fit_ids,
+        "evaluation_transaction_ids": evaluation_ids,
+        # Alias legacy mantenuti per i manifest già consumati da strumenti
+        # precedenti alla distinzione fit/evaluation.
+        "history_limit": len(fit_ids),
+        "analysis_limit": len(evaluation_ids),
+        "history_transaction_ids": fit_ids,
+        "analysis_transaction_ids": evaluation_ids,
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "manifest.json").write_text(

@@ -138,6 +138,65 @@ def estimate_address(cursor, address: str, transaction_ids: list[int]) -> dict[s
     }
 
 
+def estimate_addresses(cursor, addresses: list[str], transaction_ids: list[int]) -> dict[str, dict[str, object]]:
+    """Stima tutti gli address di una partizione con una sola query SQL.
+
+    La versione storica interrogava PostgreSQL una volta per address, rendendo
+    finestre grandi inutilmente lente. Qui recuperiamo tutti i timestamp in
+    batch e riusiamo la stessa logica di stima in memoria.
+    """
+    if not addresses or not transaction_ids:
+        return {}
+    cursor.execute(
+        """
+        SELECT a.code, b.time
+        FROM tx_output o
+        JOIN transaction t ON t.id = o.fk_transaction_id
+        JOIN block b ON b.id = t.fk_block_id
+        JOIN address a ON a.id = o.fk_address_id
+        WHERE o.fk_transaction_id = ANY(%s)
+          AND a.code = ANY(%s)
+        UNION ALL
+        SELECT a.code, b.time
+        FROM tx_input i
+        JOIN tx_output previous_output
+          ON previous_output.fk_transaction_id = i.prev_transaction_id
+         AND previous_output.n = i.prev_vout
+        JOIN transaction t ON t.id = i.fk_transaction_id
+        JOIN block b ON b.id = t.fk_block_id
+        JOIN address a ON a.id = previous_output.fk_address_id
+        WHERE i.fk_transaction_id = ANY(%s)
+          AND a.code = ANY(%s)
+        """,
+        (transaction_ids, addresses, transaction_ids, addresses),
+    )
+    hours_by_address: dict[str, list[int]] = {}
+    for address, timestamp in cursor.fetchall():
+        hours_by_address.setdefault(address, []).append(
+            datetime.datetime.utcfromtimestamp(timestamp).hour
+        )
+
+    results: dict[str, dict[str, object]] = {}
+    active_range = set(range(10, 23))
+    for address in addresses:
+        active_hours = hours_by_address.get(address, [])
+        best_offset = 0
+        best_activity_score = 0
+        for offset in range(-12, 13):
+            score = sum(1 for hour in active_hours if (hour + offset) % 24 in active_range)
+            if score > best_activity_score:
+                best_activity_score = score
+                best_offset = offset
+        results[address] = {
+            "address": address,
+            "transaction_count": len(active_hours),
+            "estimated_utc_offset": best_offset,
+            "activity_score": best_activity_score,
+            "region": guess_region_name(best_offset),
+        }
+    return results
+
+
 def write_results(path: Path, results: list[dict[str, object]]) -> None:
     fieldnames = [
         "address", "split", "transaction_count", "estimated_utc_offset",
@@ -189,8 +248,9 @@ def main() -> int:
                     ("analysis", analysis_ids),
                 ):
                     addresses = load_addresses(cursor, split_ids) if split_ids else []
+                    estimated = estimate_addresses(cursor, addresses, split_ids)
                     for index, address in enumerate(addresses, start=1):
-                        result = estimate_address(cursor, address, split_ids)
+                        result = estimated[address]
                         result["split"] = split
                         results.append(result)
                         print(
