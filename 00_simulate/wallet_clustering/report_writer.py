@@ -63,6 +63,8 @@ def write_manifest(
     requested_regular_limit: int,
     start_position: int = 0,
     requested_fit_limit: int | None = None,
+    clustering_mode: str = "conservative",
+    min_cospend_count: int = 2,
 ) -> None:
     """Salva la finestra esatta usata per costruire i wallet.
 
@@ -88,6 +90,8 @@ def write_manifest(
         "analysis_limit": len(evaluation_ids),
         "history_transaction_ids": fit_ids,
         "analysis_transaction_ids": evaluation_ids,
+        "clustering_mode": clustering_mode,
+        "min_cospend_count": min_cospend_count,
     }
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "manifest.json").write_text(

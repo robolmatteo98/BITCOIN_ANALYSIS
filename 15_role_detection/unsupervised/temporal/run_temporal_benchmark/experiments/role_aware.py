@@ -9,9 +9,10 @@ import torch.nn.functional as F
 
 from clustering import fit_cluster
 from data import BenchmarkData
+from data.quality import safe_silhouette
 from reporting import save_experiment
 from training import seed_everything, train_role
-from .common import common_report
+from .common import common_report, training_report
 
 
 def run_role_aware_gnn(
@@ -22,6 +23,7 @@ def run_role_aware_gnn(
     epochs: int,
     feature_names: list[str],
     include_placebo: bool,
+    training_config: dict,
 ) -> list[dict]:
     rows = []
     role_modes = ["structural"] + (["random"] if include_placebo else [])
@@ -37,6 +39,7 @@ def run_role_aware_gnn(
                 epochs,
                 5,
                 seed,
+                **training_config,
             )
             with torch.no_grad():
                 train_embeddings = F.normalize(
@@ -51,9 +54,11 @@ def run_role_aware_gnn(
             )
             report = {
                 **common_report("gnn_role_aware", seed, clusters, data),
+                **training_report(model),
                 "architecture": architecture,
                 "positive_mode": positive_mode,
                 "feature_names": feature_names,
+                "train_silhouette": safe_silhouette(train_embeddings, train_labels),
             }
             rows.append(save_experiment(
                 seed_dir,

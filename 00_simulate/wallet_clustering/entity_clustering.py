@@ -14,6 +14,26 @@ from typing import Iterable
 import pandas as pd
 
 
+CLUSTERING_MODES = ("naive", "conservative", "weighted")
+
+
+def _validate_mode(mode: str) -> None:
+    if mode not in CLUSTERING_MODES:
+        raise ValueError(
+            f"clustering_mode deve essere uno tra {', '.join(CLUSTERING_MODES)}"
+        )
+
+
+def _pair_counts(inputs: pd.DataFrame, input_column: str) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    for _, group in inputs.groupby("tx_id", sort=False):
+        addresses = sorted(_addresses(group[input_column]))
+        for left, right in combinations(addresses, 2):
+            pair = (left, right)
+            counts[pair] = counts.get(pair, 0) + 1
+    return counts
+
+
 class _UnionFind:
     """Struttura per unire indirizzi senza scansionare tutti i cluster."""
     def __init__(self) -> None:
@@ -67,6 +87,8 @@ def build_entity_clusters(
     coinjoin_scores: pd.DataFrame | None = None,
     coinjoin_threshold: float = 0.75,
     change_threshold: float = 0.75,
+    clustering_mode: str = "conservative",
+    min_cospend_count: int = 2,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Unisce indirizzi tramite co-spending e change address.
 
@@ -79,6 +101,9 @@ def build_entity_clusters(
     - mapping con ``address``, ``wallet_id`` e ``confidence``;
     - evidenze con gli archi usati per le fusioni.
     """
+    _validate_mode(clustering_mode)
+    if min_cospend_count < 1:
+        raise ValueError("min_cospend_count deve essere positivo")
     if "tx_id" not in inputs.columns:
         raise ValueError("colonna input mancante: tx_id")
     input_address_column = (
@@ -99,9 +124,13 @@ def build_entity_clusters(
                 f"colonne change mancanti: {', '.join(sorted(missing))}"
             )
 
-    # Le CoinJoin candidate non vengono usate per fondere input di utenti
-    # diversi: e il principale filtro contro il clustering eccessivo.
-    blocked_transactions = _coinjoin_ids(coinjoin_scores, coinjoin_threshold)
+    # Le CoinJoin candidate vengono bloccate nelle modalità conservative e
+    # weighted. La modalità naive serve come upper-bound volutamente rischioso.
+    blocked_transactions = (
+        _coinjoin_ids(coinjoin_scores, coinjoin_threshold)
+        if clustering_mode != "naive" else set()
+    )
+    pair_counts = _pair_counts(inputs, input_address_column)
     union_find = _UnionFind()
     evidence: list[dict[str, object]] = []
     seen_evidence: set[tuple[str, str, str]] = set()
@@ -142,17 +171,21 @@ def build_entity_clusters(
         if tx_id in blocked_transactions:
             continue
 
-        # Evidenza forte: gli input sono stati firmati insieme. La regola e
-        # comunque euristica e non va applicata alle CoinJoin filtrate sopra.
+        # Evidenza forte: gli input sono stati firmati insieme. Nella modalità
+        # weighted richiediamo che la stessa coppia ricompaia più volte.
         for left, right in combinations(addresses, 2):
+            pair = (left, right)
+            if clustering_mode == "weighted" and pair_counts.get(pair, 0) < min_cospend_count:
+                continue
             connect(left, right, "co_spending", 1.0, tx_id)
 
-        # Evidenza più debole: l'output e candidato a essere il resto. Il
-        # change non viene trattato come certezza di proprieta comune.
-        for row in change_by_tx.get(tx_id, pd.DataFrame()).itertuples(index=False):
-            change_address = str(row.address)
-            for source in addresses:
-                connect(source, change_address, "change_address", float(row.score), tx_id)
+        # Il change è ignorato dalla modalità naive e mantenuto nelle altre
+        # due modalità come evidenza più debole.
+        if clustering_mode != "naive":
+            for row in change_by_tx.get(tx_id, pd.DataFrame()).itertuples(index=False):
+                change_address = str(row.address)
+                for source in addresses:
+                    connect(source, change_address, "change_address", float(row.score), tx_id)
 
     all_addresses = set(union_find.parent)
     roots = sorted({union_find.find(address) for address in all_addresses})
@@ -181,6 +214,8 @@ def extend_entity_clusters(
     initial_mapping: pd.DataFrame,
     coinjoin_threshold: float = 0.75,
     change_threshold: float = 0.75,
+    clustering_mode: str = "conservative",
+    min_cospend_count: int = 2,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Estende un mapping storico senza fondere wallet gia esistenti.
 
@@ -188,6 +223,9 @@ def extend_entity_clusters(
     transazione contiene un solo wallet storico. Se contiene piu wallet noti,
     il caso viene registrato come conflitto e i wallet storici restano separati.
     """
+    _validate_mode(clustering_mode)
+    if min_cospend_count < 1:
+        raise ValueError("min_cospend_count deve essere positivo")
     required = {"address", "wallet_id"}
     missing = required - set(initial_mapping.columns)
     if missing:
@@ -200,7 +238,11 @@ def extend_entity_clusters(
     if input_column not in inputs.columns:
         raise ValueError("serve la colonna input source oppure address")
 
-    blocked = _coinjoin_ids(coinjoin_scores, coinjoin_threshold)
+    blocked = (
+        _coinjoin_ids(coinjoin_scores, coinjoin_threshold)
+        if clustering_mode != "naive" else set()
+    )
+    pair_counts = _pair_counts(inputs, input_column)
     raw_mapping = {
         str(row.address): row.wallet_id
         for row in initial_mapping.itertuples(index=False)
@@ -234,6 +276,22 @@ def extend_entity_clusters(
     # indirizzi che non erano presenti nel prefisso storico.
     for tx_id, group in inputs.groupby("tx_id", sort=False):
         addresses = sorted(_addresses(group[input_column]))
+        if clustering_mode == "weighted":
+            eligible_pairs = [
+                (left, right)
+                for left, right in combinations(addresses, 2)
+                if pair_counts.get((left, right), 0) >= min_cospend_count
+            ]
+            eligible_addresses = {
+                address for pair in eligible_pairs for address in pair
+            }
+            # Una coppia osservata una sola volta non è sufficiente per
+            # estendere un wallet storico: gli indirizzi restano singleton.
+            for address in set(addresses) - eligible_addresses:
+                current.setdefault(address, new_wallet())
+            addresses = sorted(eligible_addresses)
+            if len(addresses) < 2:
+                continue
         known_wallets = {current[address] for address in addresses if address in current}
         if tx_id in blocked:
             for address in addresses:
@@ -252,7 +310,7 @@ def extend_entity_clusters(
             for address in addresses:
                 current[address] = target
         else:
-            # Più wallet storici nella stessa transazione: registriamo il
+        # Più wallet storici nella stessa transazione: registriamo il
             # conflitto e non li fondiamo automaticamente.
             conflicts.append({
                 "tx_id": tx_id,
@@ -263,6 +321,8 @@ def extend_entity_clusters(
                 current.setdefault(address, new_wallet())
 
         for left, right in combinations(addresses, 2):
+            if clustering_mode == "weighted" and pair_counts.get((left, right), 0) < min_cospend_count:
+                continue
             if current.get(left) == current.get(right):
                 evidence.append({
                     "tx_id": tx_id,
@@ -271,6 +331,9 @@ def extend_entity_clusters(
                     "reason": "co_spending",
                     "confidence": 1.0,
                 })
+
+        if clustering_mode == "naive":
+            continue
 
         for row in candidates_by_tx.get(tx_id, pd.DataFrame()).itertuples(index=False):
             address = str(row.address)

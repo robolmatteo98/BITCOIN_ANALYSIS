@@ -26,12 +26,18 @@ def main() -> None:
     )
 
     rows = []
+    training_config = {
+        "min_epochs": args.min_epochs,
+        "patience": args.patience,
+        "ema_alpha": args.ema_alpha,
+        "min_delta": args.min_delta,
+    }
     for seed in args.seeds:
         seed_everything(seed)
         seed_dir = args.output_dir / f"seed_{seed}"
         seed_dir.mkdir(parents=True, exist_ok=True)
         rows.extend(run_structural(data, seed_dir, seed, args.clusters, feature_names))
-        rows.extend(run_standard_gnn(data, seed_dir, seed, args.clusters, args.epochs))
+        rows.extend(run_standard_gnn(data, seed_dir, seed, args.clusters, args.epochs, training_config))
         rows.extend(run_role_aware_gnn(
             data,
             seed_dir,
@@ -40,6 +46,7 @@ def main() -> None:
             args.epochs,
             feature_names,
             args.include_placebo,
+            training_config,
         ))
 
     pd.DataFrame(rows).to_csv(args.output_dir / "temporal_benchmark_summary.csv", index=False)

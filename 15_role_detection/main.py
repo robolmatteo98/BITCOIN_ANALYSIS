@@ -17,6 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from wallet_to_wallet.diagnostics import write_wallet_diagnostics
+from wallet_to_wallet.transform import transform_csv
+
 ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = ROOT.parent
 UNSUPERVISED_ROOT = ROOT / "unsupervised"
@@ -25,6 +28,12 @@ UNSUPERVISED_ROOT = ROOT / "unsupervised"
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--graph-mode",
+        choices=["address", "wallet"],
+        default="address",
+        help="granularità del grafo: address-to-address oppure wallet-to-wallet",
+    )
     parser.add_argument("--database", default=None)
     parser.add_argument("--start-id", type=int, default=1)
     parser.add_argument("--limit", type=int, default=30_000)
@@ -38,6 +47,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--wallet-map", type=Path, default=None)
     parser.add_argument("--wallet-nodes", type=Path, default=None)
     parser.add_argument("--wallet-summary", type=Path, default=None)
+    parser.add_argument(
+        "--supercluster-min-size",
+        type=int,
+        default=10,
+        help="dimensione minima di un super-cluster nel report wallet",
+    )
     parser.add_argument("--min-k", type=int, default=2)
     parser.add_argument("--max-k", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
@@ -64,16 +79,24 @@ def run_stage(label: str, script: Path, *arguments: str) -> None:
 def main() -> None:
     args = parse_args()
     output_dir = args.output_dir.resolve()
-    temporal_dir = output_dir / "temporal"
+    run_dir = output_dir if args.graph_mode == "address" else output_dir / "wallet_to_wallet"
+    temporal_dir = run_dir / "temporal"
     split_dir = temporal_dir / "split"
     train_input_dir = temporal_dir / "train_input"
     train_graph_dir = temporal_dir / "train_graph"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
 
     for name in ("wallet_map", "wallet_nodes", "wallet_summary"):
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.resolve())
+
+    if args.graph_mode == "wallet" and args.wallet_map is None:
+        raise ValueError(
+            "la modalità wallet richiede --wallet-map con le colonne address,wallet_id"
+        )
+    if args.supercluster_min_size < 2:
+        raise ValueError("supercluster-min-size deve essere almeno 2")
 
     #####
     ### 1 - ESTRAZIONE DELLA FINESTRA
@@ -84,7 +107,7 @@ def main() -> None:
         "--limit",
         str(args.limit),
         "--output-dir",
-        str(output_dir),
+        str(run_dir),
     ]
 
     if args.database is not None:
@@ -96,14 +119,31 @@ def main() -> None:
         *extract_args,
     )
 
+    input_dir = run_dir
+    if args.graph_mode == "wallet":
+        wallet_input_dir = run_dir / "wallet_input"
+        transform_csv(
+            run_dir / "flows.csv",
+            wallet_input_dir / "flows.csv",
+            args.wallet_map,
+        )
+        write_wallet_diagnostics(
+            run_dir / "flows.csv",
+            wallet_input_dir / "flows.csv",
+            args.wallet_map,
+            run_dir / "wallet_diagnostics",
+            supercluster_min_size=args.supercluster_min_size,
+        )
+        input_dir = wallet_input_dir
+
     #####
     ### 2 - FEATURE COMPORTAMENTALI
     #####
     graph_args = [
         "--input-dir",
-        str(output_dir),
+        str(input_dir),
         "--output-dir",
-        str(output_dir / "graph"),
+        str(run_dir / "graph"),
     ]
     if args.betweenness_k is not None:
         graph_args.extend(["--betweenness-k", str(args.betweenness_k)])
@@ -112,9 +152,9 @@ def main() -> None:
     if args.with_behavior_features:
         feature_args = [
             "--flows",
-            str(output_dir / "flows.csv"),
+            str(input_dir / "flows.csv"),
             "--output",
-            str(output_dir / "address_behavior_features.csv"),
+            str(run_dir / "address_behavior_features.csv"),
         ]
         for option, name in (
             ("--wallet-map", "wallet_map"),
@@ -133,7 +173,7 @@ def main() -> None:
         graph_args.extend(
             [
                 "--behavior-features-file",
-                str(output_dir / "address_behavior_features.csv"),
+                str(run_dir / "address_behavior_features.csv"),
             ]
         )
 
@@ -153,9 +193,9 @@ def main() -> None:
         "4/7 clustering strutturale",
         UNSUPERVISED_ROOT / "baselines" / "main.py",
         "--input",
-        str(output_dir / "graph" / "node_features.csv"),
+        str(run_dir / "graph" / "node_features.csv"),
         "--output-dir",
-        str(output_dir / "roles"),
+        str(run_dir / "roles"),
         "--min-k",
         str(args.min_k),
         "--max-k",
@@ -171,7 +211,7 @@ def main() -> None:
         "5/7 split temporale",
         UNSUPERVISED_ROOT / "temporal" / "temporal_split" / "main.py",
         "--input-dir",
-        str(output_dir),
+        str(input_dir),
         "--output-dir",
         str(split_dir),
         "--train-fraction",
@@ -223,7 +263,7 @@ def main() -> None:
         UNSUPERVISED_ROOT / "temporal" / "run_temporal_benchmark" / "main.py",
         *benchmark_args,
     )
-    print(f"\n[15_role_detection] pipeline completa: {output_dir}")
+    print(f"\n[15_role_detection] pipeline completa: {run_dir}")
 
 
 if __name__ == "__main__":

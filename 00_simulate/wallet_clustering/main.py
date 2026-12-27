@@ -42,6 +42,18 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--coinjoin-threshold", type=float, default=0.75)
     parser.add_argument("--change-threshold", type=float, default=0.75)
     parser.add_argument(
+        "--clustering-mode",
+        choices=("naive", "conservative", "weighted"),
+        default="conservative",
+        help="strategia di costruzione dei wallet (default: conservative)",
+    )
+    parser.add_argument(
+        "--min-cospend-count",
+        type=int,
+        default=2,
+        help="co-spese minime per la modalità weighted",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=ROOT / "07_reports" / "wallet_clustering" / "entity_clustering",
@@ -51,6 +63,8 @@ def parse_arguments() -> argparse.Namespace:
         parser.error("servono limit e fit-limit positivi, con fit-limit < limit")
     if args.start_position < 0:
         parser.error("start-position non può essere negativo")
+    if args.min_cospend_count < 1:
+        parser.error("min-cospend-count deve essere positivo")
     return args
 
 
@@ -82,6 +96,8 @@ def main() -> int:
             coinjoin,
             coinjoin_threshold=args.coinjoin_threshold,
             change_threshold=args.change_threshold,
+            clustering_mode=args.clustering_mode,
+            min_cospend_count=args.min_cospend_count,
         )
         mapping = complete_mapping_with_observed_addresses(
             mapping, inputs, outputs
@@ -98,6 +114,8 @@ def main() -> int:
             args.limit,
             start_position=args.start_position,
             requested_fit_limit=args.fit_limit,
+            clustering_mode=args.clustering_mode,
+            min_cospend_count=args.min_cospend_count,
         )
         print(
             f"Normal: {len(mapping)} address, "
@@ -125,6 +143,8 @@ def main() -> int:
         fit_coinjoin,
         coinjoin_threshold=args.coinjoin_threshold,
         change_threshold=args.change_threshold,
+        clustering_mode=args.clustering_mode,
+        min_cospend_count=args.min_cospend_count,
     )
     fit_mapping = complete_mapping_with_observed_addresses(
         fit_mapping, fit_inputs, fit_outputs
@@ -139,6 +159,8 @@ def main() -> int:
         fit_mapping,
         coinjoin_threshold=args.coinjoin_threshold,
         change_threshold=args.change_threshold,
+        clustering_mode=args.clustering_mode,
+        min_cospend_count=args.min_cospend_count,
     )
     evaluation_mapping = complete_mapping_with_observed_addresses(
         evaluation_mapping, evaluation_inputs, evaluation_outputs
@@ -169,6 +191,8 @@ def main() -> int:
         args.limit,
         start_position=args.start_position,
         requested_fit_limit=args.fit_limit,
+        clustering_mode=args.clustering_mode,
+        min_cospend_count=args.min_cospend_count,
     )
 
     print(
