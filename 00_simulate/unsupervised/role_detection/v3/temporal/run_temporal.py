@@ -42,6 +42,7 @@ def parse_args(argv=None):
     parser.add_argument("--run-tag", default=None)
     parser.add_argument("--graph-mode", choices=("address", "wallet"), default="address")
     parser.add_argument("--node-features", choices=NODE_FEATURE_MODES, default="light")
+    parser.add_argument("--pooling", choices=("mean", "sum", "attention"), default="mean")
     parser.add_argument("--coinbase-mode", choices=COINBASE_MODES, default="keep")
     return parser.parse_args(argv)
 
@@ -103,7 +104,7 @@ def main(argv=None) -> int:
         evaluation_flows, evaluation_features = aggregate_wallet_graph_inputs(evaluation_flows, evaluation_features, split="analysis")
     fit_data = build_bipartite_graph(fit_flows, fit_features, args.seed, args.node_features, args.coinbase_mode)
     evaluation_data = build_bipartite_graph(evaluation_flows, evaluation_features, args.seed, args.node_features, args.coinbase_mode)
-    model = train_model(fit_data, seed=args.seed)
+    model = train_model(fit_data, seed=args.seed, aggregation=args.pooling)
     fit_embeddings = encode(model, fit_data)
     evaluation_embeddings = encode(model, evaluation_data)
     fit_regular = torch.where(~fit_data.coinbase_addresses)[0]
@@ -126,6 +127,7 @@ def main(argv=None) -> int:
             "fit_limit": args.fit_limit, "evaluation_limit": len(evaluation_ids),
             "fit_transaction_ids": fit_ids, "evaluation_transaction_ids": evaluation_ids,
             "architecture": "bipartite_mpnn", "node_feature_mode": args.node_features,
+            "pooling": args.pooling,
             "node_feature_groups": selected_feature_groups(args.node_features),
             "node_feature_names": fit_data.address_feature_names,
             "transaction_feature_names": fit_data.transaction_feature_names,

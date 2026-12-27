@@ -125,7 +125,9 @@ def build_graph_data(
     # cluster. La selezione successiva modifica soltanto X, cioè l'ingresso
     # dell'encoder: non perdiamo le feature escluse dall'ablation study.
     data.role_feature_names = list(data.feature_names)
-    selected_features = select_node_features(data.feature_names, node_feature_mode)
+    selected_features = select_node_features(
+        data.feature_names, node_feature_mode, graph_mode=graph_mode
+    )
     if coinbase_mode == "drop_all":
         selected_features = [
             name for name in selected_features

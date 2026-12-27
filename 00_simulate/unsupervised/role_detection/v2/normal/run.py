@@ -47,7 +47,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--test-ratio", type=float, default=0.2)
     parser.add_argument("--run-tag", default=None)
-    parser.add_argument("--architecture", choices=("gcn", "gat", "both"), default="both")
+    parser.add_argument("--architecture", choices=("gcn", "gat", "graphsage", "mpnn", "both"), default="both")
+    parser.add_argument("--mpnn-aggregation", choices=("sum", "mean", "attention"), default="mean")
+    parser.add_argument("--mpnn-residual", action="store_true")
+    parser.add_argument("--mpnn-gru", action="store_true")
     parser.add_argument("--graph-mode", choices=("address", "wallet"), default="address")
     parser.add_argument("--matrix-format", choices=("dense", "sparse"), default="sparse")
     parser.add_argument("--node-features", choices=NODE_FEATURE_MODES, default="rich")
@@ -97,7 +100,9 @@ def _run(args: argparse.Namespace, architecture: str) -> None:
     ) = _build_v2_data(args)
     coinbase_count = int(data.coinbase_nodes.sum())
     regular_indices = torch.where(~data.coinbase_nodes)[0]
-    regular_clusters = args.clusters - 1 if coinbase_count else args.clusters
+    # Il gruppo coinbase-like è separato e non viene contato tra i cluster
+    # regolari richiesti dall'utente.
+    regular_clusters = args.clusters
     if regular_clusters < 1 or regular_clusters > len(regular_indices):
         raise ValueError("numero di cluster incompatibile con i nodi non coinbase")
 
@@ -119,10 +124,19 @@ def _run(args: argparse.Namespace, architecture: str) -> None:
     def encode_edge_model(model, graph):
         return model.encode(graph.X, graph.edge_index, graph.edge_attr)
 
+    def train_edge_model(data, architecture):
+        return train_model(
+            data,
+            architecture=architecture,
+            mpnn_aggregation=args.mpnn_aggregation,
+            mpnn_residual=args.mpnn_residual,
+            mpnn_gru=args.mpnn_gru,
+        )
+
     model_run = train_and_encode_models(
         train_data,
         seed=args.seed,
-        train_fn=train_model,
+        train_fn=train_edge_model,
         extra_data=inference_data,
         encode_fn=encode_edge_model,
         architectures=(architecture,),
@@ -136,9 +150,16 @@ def _run(args: argparse.Namespace, architecture: str) -> None:
     assignments = torch.full((len(data.node_names),), -1, dtype=torch.long)
     if len(regular_indices):
         assignments[regular_indices] = kmeans_assignments(
-            embeddings[regular_indices], n_clusters=regular_clusters
+            embeddings[regular_indices], n_clusters=regular_clusters, seed=args.seed
         )
-    silhouette = silhouette_score(embeddings, assignments)
+    # Il gruppo -1 identifica i nodi coinbase-like e non è un cluster ottenuto
+    # da K-Means: non deve quindi contribuire alla silhouette dei cluster
+    # regolari.
+    silhouette = (
+        silhouette_score(embeddings[regular_indices], assignments[regular_indices])
+        if len(regular_indices) > 1
+        else 0.0
+    )
     roles = assign_roles_v2(data, assignments)
     describe_v1_clusters(data, assignments)
 
@@ -168,13 +189,18 @@ def _run(args: argparse.Namespace, architecture: str) -> None:
             "limit": args.limit,
             "seed": args.seed,
             "architecture": architecture,
+            "mpnn_aggregation": args.mpnn_aggregation,
+            "mpnn_residual": args.mpnn_residual,
+            "mpnn_gru": args.mpnn_gru,
             "graph_mode": args.graph_mode,
             "matrix_format": args.matrix_format,
             "node_feature_mode": args.node_features,
-            "node_feature_groups": selected_feature_groups(args.node_features),
+            "node_feature_groups": selected_feature_groups(args.node_features, args.graph_mode),
             "node_feature_names": data.feature_names,
             "coinbase_mode": args.coinbase_mode,
             "clusters": args.clusters,
+            "regular_clusters": args.clusters,
+            "coinbase_group_separate": True,
             "num_nodes": len(data.node_names),
             "num_edges": int(data.positive_edges.shape[1]),
             "edge_feature_names": EDGE_FEATURE_NAMES,
@@ -202,7 +228,7 @@ def _run(args: argparse.Namespace, architecture: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    architectures = ("gcn", "gat") if args.architecture == "both" else (args.architecture,)
+    architectures = ("gcn", "gat", "graphsage", "mpnn") if args.architecture == "both" else (args.architecture,)
     for architecture in architectures:
         _run(args, architecture)
     return 0

@@ -21,6 +21,9 @@ BASE_FEATURE_NAMES = [
     "active_span_days",
     "active_days",
     "activity_count",
+    "address_internal_in_degree", "address_internal_out_degree",
+    "address_internal_in_amount", "address_internal_out_amount",
+    "address_internal_activity_ratio",
     "context_incoming_degree", "context_outgoing_degree",
     "context_incoming_counterparties", "context_outgoing_counterparties",
     "context_received_output_count", "context_spent_output_count",
@@ -42,6 +45,10 @@ WALLET_FEATURE_NAMES = [
     "wallet_cluster_size", "wallet_confidence", "wallet_is_singleton",
     "wallet_internal_transaction_count", "wallet_internal_amount",
     "wallet_internal_activity_ratio",
+    "wallet_internal_active_address_count", "wallet_internal_edge_count",
+    "wallet_internal_density", "wallet_internal_component_count",
+    "wallet_internal_largest_component_fraction",
+    "wallet_internal_reciprocal_edge_ratio",
     "wallet_pagerank_basic", "wallet_pagerank_combined", "wallet_pagerank_paper",
 ]
 

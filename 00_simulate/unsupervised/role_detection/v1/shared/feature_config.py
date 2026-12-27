@@ -20,6 +20,13 @@ FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
         "incoming_counterparties",
         "outgoing_counterparties",
     ),
+    "address_internal_structure": (
+        "address_internal_in_degree",
+        "address_internal_out_degree",
+        "address_internal_in_amount",
+        "address_internal_out_amount",
+        "address_internal_activity_ratio",
+    ),
     "economic": (
         "received_output_count",
         "spent_output_count",
@@ -66,6 +73,21 @@ FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
         "wallet_internal_amount",
         "wallet_internal_activity_ratio",
     ),
+    "wallet_core": (
+        "wallet_transaction_count",
+        "wallet_cluster_size",
+        "wallet_internal_transaction_count",
+        "wallet_internal_amount",
+        "wallet_internal_activity_ratio",
+    ),
+    "wallet_internal_structure": (
+        "wallet_internal_active_address_count",
+        "wallet_internal_edge_count",
+        "wallet_internal_density",
+        "wallet_internal_component_count",
+        "wallet_internal_largest_component_fraction",
+        "wallet_internal_reciprocal_edge_ratio",
+    ),
     # Configurazione leggera mantenuta compatibile con l'ablation study già
     # eseguito: usa solo i metadati essenziali del wallet.
     "wallet_basic": (
@@ -87,6 +109,20 @@ FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
         "address_pagerank_basic",
         "address_pagerank_combined",
         "address_pagerank_paper",
+        "hits_hub_score",
+        "hits_authority_score",
+    ),
+    "address_centrality": (
+        "address_pagerank_basic",
+        "address_pagerank_combined",
+        "address_pagerank_paper",
+        "hits_hub_score",
+        "hits_authority_score",
+    ),
+    "wallet_centrality": (
+        "wallet_pagerank_basic",
+        "wallet_pagerank_combined",
+        "wallet_pagerank_paper",
         "hits_hub_score",
         "hits_authority_score",
     ),
@@ -127,34 +163,67 @@ FEATURE_CONFIGURATIONS: dict[str, tuple[str, ...] | None] = {
         "wallet_basic",
     ),
     "rich": None,
+    "rich_internal": None,
+}
+
+GRAPH_FEATURE_CONFIGURATIONS: dict[str, dict[str, tuple[str, ...]]] = {
+    "address": {
+        "minimal": ("minimal", "structural"),
+        "light": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+        ),
+        "rich": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+            "behavioral", "address_centrality", "graph_metrics",
+        ),
+        "rich_internal": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+            "address_internal_structure", "behavioral", "address_centrality", "graph_metrics",
+        ),
+    },
+    "wallet": {
+        "minimal": ("minimal", "structural", "wallet_core"),
+        "light": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+            "wallet_core", "wallet_basic",
+        ),
+        "rich": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+            "wallet", "behavioral", "wallet_centrality", "graph_metrics",
+        ),
+        "rich_internal": (
+            "minimal", "structural", "economic", "temporal", "historical_context",
+            "wallet", "wallet_internal_structure", "behavioral",
+            "wallet_centrality", "graph_metrics",
+        ),
+    },
 }
 
 NODE_FEATURE_MODES = tuple(FEATURE_CONFIGURATIONS)
 
 
-def selected_feature_groups(mode: str) -> tuple[str, ...]:
+def selected_feature_groups(mode: str, graph_mode: str = "address") -> tuple[str, ...]:
     """Restituisce le famiglie incluse in una configurazione."""
-    if mode not in FEATURE_CONFIGURATIONS:
+    if graph_mode not in GRAPH_FEATURE_CONFIGURATIONS:
+        raise ValueError(f"graph_mode non valido: {graph_mode}")
+    if mode not in GRAPH_FEATURE_CONFIGURATIONS[graph_mode]:
         available = ", ".join(NODE_FEATURE_MODES)
         raise ValueError(
             f"modalità node-features non valida: {mode}. Valori disponibili: {available}"
         )
-    return FEATURE_CONFIGURATIONS[mode] or tuple(FEATURE_GROUPS)
+    return GRAPH_FEATURE_CONFIGURATIONS[graph_mode][mode]
 
 
-def select_node_features(all_features: list[str], mode: str) -> list[str]:
+def select_node_features(
+    all_features: list[str], mode: str, graph_mode: str = "address"
+) -> list[str]:
     """Seleziona le colonne nodali usate dall'encoder.
 
     L'ordine segue quello delle famiglie e ogni feature viene inserita una
     sola volta. Le colonne non disponibili per il ``graph_mode`` corrente
     vengono ignorate.
     """
-    # ``rich`` è volutamente aperta: include anche eventuali nuove feature
-    # aggiunte alla v1 senza richiedere una modifica immediata di questo file.
-    if mode == "rich":
-        return list(all_features)
-
-    groups = selected_feature_groups(mode)
+    groups = selected_feature_groups(mode, graph_mode)
     available = set(all_features)
     selected: list[str] = []
     for group in groups:

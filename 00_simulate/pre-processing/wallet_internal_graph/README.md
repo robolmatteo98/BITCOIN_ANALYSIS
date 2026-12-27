@@ -29,3 +29,16 @@ Output:
 Le metriche sono descrittive e non costituiscono da sole una classificazione
 di mixer o servizio. L'interpretazione deve combinare struttura interna,
 attività esterna e andamento temporale.
+
+Per analizzare tutti i wallet del blocco `analysis` usando esclusivamente il
+grafo interno address–address:
+
+```bash
+PYTHONPATH=00_simulate/unsupervised python3 \
+  00_simulate/pre-processing/wallet_internal_graph/run_all_analysis.py
+```
+
+Il report aggregato viene scritto in
+`07_reports/pre-processing/wallet_internal_graph/analysis_all/`.
+Sono inclusi solo i flussi in cui source e target appartengono allo stesso
+wallet.

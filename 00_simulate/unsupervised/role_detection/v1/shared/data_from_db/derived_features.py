@@ -162,6 +162,18 @@ def _attach_derived_features(
     enriched_with_derived = _attach_graph_metrics(enriched_with_derived, "address", split)
     metric_defaults = {feature: 0.0 for feature in GRAPH_METRIC_COLUMNS}
 
+    # Struttura interna address-level: consideriamo esclusivamente i flussi
+    # tra address assegnati allo stesso wallet nel contesto temporale corrente.
+    # Le misure sono quindi un'ablation esplicita e non riusano il grado del
+    # grafo address completo.
+    address_internal_defaults = {
+        "address_internal_in_degree": 0.0,
+        "address_internal_out_degree": 0.0,
+        "address_internal_in_amount": 0.0,
+        "address_internal_out_amount": 0.0,
+        "address_internal_activity_ratio": 0.0,
+    }
+
     if not include_wallet_features:
         return enriched_with_derived.fillna(
             {
@@ -171,6 +183,7 @@ def _attach_derived_features(
                 "geolocation_utc_offset": 0.0,
                 "geolocation_activity_score": 0.0,
                 **metric_defaults,
+                **address_internal_defaults,
             }
         )
 
@@ -224,6 +237,48 @@ def _attach_derived_features(
     wallet_flows["to_wallet"] = wallet_flows["to_address"].map(wallet_for)
     wallet_flows = wallet_flows.dropna(
         subset=["transaction_id", "from_wallet", "to_wallet"]
+    )
+
+    internal_address_flows = wallet_flows[
+        (wallet_flows["from_wallet"] == wallet_flows["to_wallet"])
+        & wallet_flows["from_address"].notna()
+        & wallet_flows["to_address"].notna()
+    ].copy()
+    internal_address_flows["from_address"] = internal_address_flows["from_address"].astype(str)
+    internal_address_flows["to_address"] = internal_address_flows["to_address"].astype(str)
+    internal_address_flows["flow_amount"] = pd.to_numeric(
+        internal_address_flows["flow_amount"], errors="coerce"
+    ).fillna(0.0)
+    internal_out = internal_address_flows.groupby("from_address").agg(
+        address_internal_out_degree=("to_address", "nunique"),
+        address_internal_out_amount=("flow_amount", "sum"),
+    )
+    internal_in = internal_address_flows.groupby("to_address").agg(
+        address_internal_in_degree=("from_address", "nunique"),
+        address_internal_in_amount=("flow_amount", "sum"),
+    )
+    address_internal_features = internal_out.join(internal_in, how="outer").fillna(0.0)
+    internal_activity = pd.concat(
+        [
+            internal_address_flows[["transaction_id", "from_address"]].rename(
+                columns={"from_address": "address"}
+            ),
+            internal_address_flows[["transaction_id", "to_address"]].rename(
+                columns={"to_address": "address"}
+            ),
+        ],
+        ignore_index=True,
+    ).drop_duplicates()
+    internal_activity_counts = internal_activity.groupby("address").size()
+    address_internal_features["address_internal_activity_ratio"] = (
+        internal_activity_counts.reindex(address_internal_features.index).fillna(0.0)
+        / enriched.set_index("address")["activity_count"].reindex(
+            address_internal_features.index
+        ).fillna(0.0).clip(lower=1.0)
+    )
+    address_internal_features.index.name = "address"
+    enriched_with_derived = enriched_with_derived.merge(
+        address_internal_features.reset_index(), on="address", how="left"
     )
 
     wallet_participants = pd.concat(
@@ -353,6 +408,7 @@ def _attach_derived_features(
                 "address_pagerank_basic": 0.0,
                 "address_pagerank_combined": 0.0,
                 "address_pagerank_paper": 0.0,
+                **address_internal_defaults,
                 **metric_defaults,
             }
         )

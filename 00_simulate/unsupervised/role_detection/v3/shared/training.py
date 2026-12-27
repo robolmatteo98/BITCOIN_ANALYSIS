@@ -9,11 +9,11 @@ from role_detection.utils.config import EPOCHS, HIDDEN_DIM, LATENT_DIM, LEARNING
 from .models import BipartiteMPNN
 
 
-def train_model(data, seed: int = 42) -> BipartiteMPNN:
+def train_model(data, seed: int = 42, aggregation: str = "mean") -> BipartiteMPNN:
     torch.manual_seed(seed)
     model = BipartiteMPNN(
         data.address_X.shape[1], data.transaction_X.shape[1],
-        HIDDEN_DIM, LATENT_DIM,
+        HIDDEN_DIM, LATENT_DIM, aggregation=aggregation,
     )
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     criterion = nn.BCEWithLogitsLoss()

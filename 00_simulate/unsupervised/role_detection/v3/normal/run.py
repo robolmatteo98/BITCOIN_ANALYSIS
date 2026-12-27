@@ -35,6 +35,7 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-tag", default=None)
     parser.add_argument("--node-features", choices=NODE_FEATURE_MODES, default="light")
+    parser.add_argument("--pooling", choices=("mean", "sum", "attention"), default="mean")
     parser.add_argument("--coinbase-mode", choices=COINBASE_MODES, default="keep")
     parser.add_argument("--output", type=Path, default=None)
     return parser.parse_args(argv)
@@ -56,7 +57,7 @@ def main(argv=None) -> int:
         node_feature_mode=args.node_features,
         coinbase_mode=args.coinbase_mode,
     )
-    model = train_model(data, seed=args.seed)
+    model = train_model(data, seed=args.seed, aggregation=args.pooling)
     address_embeddings, transaction_embeddings = encode(model, data)
     regular = torch.where(~data.coinbase_addresses)[0]
     regular_clusters = args.clusters - 1 if int(data.coinbase_addresses.sum()) else args.clusters
@@ -80,6 +81,7 @@ def main(argv=None) -> int:
             "limit": args.limit,
             "seed": args.seed,
             "architecture": "bipartite_mpnn",
+            "pooling": args.pooling,
             "node_feature_mode": args.node_features,
             "node_feature_groups": selected_feature_groups(args.node_features),
             "node_feature_names": data.address_feature_names,

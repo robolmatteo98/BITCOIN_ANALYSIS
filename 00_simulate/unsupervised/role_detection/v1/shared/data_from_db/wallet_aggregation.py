@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import networkx as nx
 
 from .common import *  # noqa: F401,F403
 from .derived_features import _read_graph_metrics
@@ -64,6 +65,8 @@ def aggregate_wallet_graph_inputs(
     # flows = SELECT from_address, to_address, flow_amount, time, transaction_id, is_coinbase
     # modifichiamo il from addess e il to address con l'id del wallet
     wallet_flows = flows.copy()
+    wallet_flows["source_address"] = wallet_flows["from_address"].astype("string")
+    wallet_flows["target_address"] = wallet_flows["to_address"].astype("string")
     wallet_flows["from_address"] = wallet_flows["from_address"].map(wallet_for)
     wallet_flows["to_address"] = wallet_flows["to_address"].map(wallet_for)
 
@@ -72,7 +75,10 @@ def aggregate_wallet_graph_inputs(
 
     # Prima sommiamo gli output della stessa transazione e coppia wallet.
     # Questo evita di moltiplicare artificialmente l'importo quando una transazione contiene più input appartenenti allo stesso wallet.
-    transaction_group = ["transaction_id", "from_address", "to_address"]
+    transaction_group = [
+        "transaction_id", "from_address", "to_address",
+        "source_address", "target_address",
+    ]
     transaction_aggregation = {"flow_amount": "sum"}
     if "time" in wallet_flows.columns:
         transaction_aggregation["time"] = "min"
@@ -219,5 +225,46 @@ def aggregate_wallet_graph_inputs(
         .fillna(0.0)
         .clip(upper=1.0)
     )
+
+    # Struttura del sottografo address interno a ciascun wallet, calcolata
+    # esclusivamente sulla finestra temporale corrente.
+    address_sets = scoped.groupby("wallet_node")["address"].apply(set)
+    internal_structure_rows = []
+    for wallet_node, addresses in address_sets.items():
+        graph = nx.DiGraph()
+        graph.add_nodes_from(addresses)
+        wallet_internal = internal_flows[internal_flows["from_address"] == wallet_node]
+        for row in wallet_internal.itertuples(index=False):
+            source = getattr(row, "source_address", None)
+            target = getattr(row, "target_address", None)
+            if pd.isna(source) or pd.isna(target):
+                continue
+            graph.add_edge(str(source), str(target))
+        components = list(nx.weakly_connected_components(graph))
+        internal_structure_rows.append({
+            "address": wallet_node,
+            "wallet_internal_active_address_count": int(
+                sum(1 for node in graph if graph.degree(node) > 0)
+            ),
+            "wallet_internal_edge_count": int(graph.number_of_edges()),
+            "wallet_internal_density": float(nx.density(graph)),
+            "wallet_internal_component_count": int(len(components)),
+            "wallet_internal_largest_component_fraction": float(
+                max((len(component) for component in components), default=0)
+                / max(graph.number_of_nodes(), 1)
+            ),
+            "wallet_internal_reciprocal_edge_ratio": float(
+                nx.reciprocity(graph) or 0.0
+            ) if graph.number_of_edges() else 0.0,
+        })
+    internal_structure = pd.DataFrame(internal_structure_rows)
+    wallet_features = wallet_features.merge(internal_structure, on="address", how="left")
+    internal_columns = [
+        "wallet_internal_active_address_count", "wallet_internal_edge_count",
+        "wallet_internal_density", "wallet_internal_component_count",
+        "wallet_internal_largest_component_fraction",
+        "wallet_internal_reciprocal_edge_ratio",
+    ]
+    wallet_features[internal_columns] = wallet_features[internal_columns].fillna(0.0)
     return wallet_flows, wallet_features
 

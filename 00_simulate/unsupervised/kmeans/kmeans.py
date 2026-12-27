@@ -5,13 +5,25 @@ from __future__ import annotations
 import torch
 
 
-def kmeans_assignments(embeddings: torch.Tensor, n_clusters: int, iterations: int = 100) -> torch.Tensor:
+def kmeans_assignments(
+    embeddings: torch.Tensor,
+    n_clusters: int,
+    iterations: int = 100,
+    seed: int = 42,
+) -> torch.Tensor:
     """Assegna ogni embedding a un cluster K-Means."""
-    assignments, _ = kmeans_fit(embeddings, n_clusters=n_clusters, iterations=iterations)
+    assignments, _ = kmeans_fit(
+        embeddings, n_clusters=n_clusters, iterations=iterations, seed=seed
+    )
     return assignments
 
 
-def kmeans_fit(embeddings: torch.Tensor, n_clusters: int, iterations: int = 100) -> tuple[torch.Tensor, torch.Tensor]:
+def kmeans_fit(
+    embeddings: torch.Tensor,
+    n_clusters: int,
+    iterations: int = 100,
+    seed: int = 42,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """Apprende centroidi e assegnamenti K-Means sugli embedding forniti."""
     if embeddings.ndim != 2:
         raise ValueError("embeddings deve essere una matrice 2D")
@@ -21,7 +33,7 @@ def kmeans_fit(embeddings: torch.Tensor, n_clusters: int, iterations: int = 100)
         raise ValueError("iterations deve essere positivo")
 
     # vengono scelti i centroidi iniziali per K-Means
-    generator = torch.Generator(device=embeddings.device).manual_seed(42)
+    generator = torch.Generator(device=embeddings.device).manual_seed(seed)
 
     # embedding.shaep[0] è il numero di nodi, viene creata una permutazione casuale degli indici
     initial_indices = torch.randperm(embeddings.shape[0], generator=generator)[:n_clusters]
@@ -60,6 +72,10 @@ def kmeans_fit(embeddings: torch.Tensor, n_clusters: int, iterations: int = 100)
         # altrimenti, usa i nuovi centroidi per l’iterazione successiva
         centroids = new_centroids
 
+    # Ricalcola le assegnazioni rispetto ai centroidi finali: dopo l'ultimo
+    # aggiornamento, quelle calcolate nel ciclo potrebbero riferirsi ai
+    # centroidi dell'iterazione precedente.
+    assignments = torch.cdist(embeddings, centroids).argmin(dim=1)
     return assignments, centroids
 
 

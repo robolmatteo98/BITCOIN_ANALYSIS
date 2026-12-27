@@ -19,7 +19,8 @@ def assign_to_historical_centroids(
     evaluation_coinbase_count: int,
 ) -> tuple[torch.Tensor, float]:
     """Fit centroids on history and assign only the future analysis nodes."""
-    regular_clusters = cluster_count - 1 if evaluation_coinbase_count else cluster_count
+    # k indica solo i cluster regolari; il gruppo coinbase-like resta separato.
+    regular_clusters = cluster_count
     if regular_clusters < 1 or regular_clusters > len(fit_regular):
         raise ValueError(f"k={cluster_count} incompatibile con i nodi storici non coinbase")
     _, centroids = kmeans_fit(

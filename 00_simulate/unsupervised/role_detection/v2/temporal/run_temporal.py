@@ -29,7 +29,7 @@ load_wallet_manifest = _v1_data_from_db.load_wallet_manifest
 from .graph_builder import EDGE_FEATURE_NAMES, build_graph_data  # noqa: E402
 from .clustering import (  # noqa: E402
     assign_to_fit_centroids, cluster_size_statistics,
-    select_best_silhouette, summarize_cluster_sizes,
+    select_best_silhouette, summarize_cluster_sizes, validation_score_for_k,
 )
 from .evaluation import evaluate_reconstruction  # noqa: E402
 from .reproducibility import graph_fingerprint, set_seed  # noqa: E402
@@ -49,13 +49,31 @@ def parse_args():
         "--fit-limit", "--history-limit", dest="fit_limit", type=int, default=8000,
         help="transazioni iniziali della finestra usate per il fit (alias legacy: --history-limit)",
     )
-    parser.add_argument("--clusters", type=int, default=None)
+    parser.add_argument(
+        "--clusters", type=int, default=None,
+        help="numero di cluster regolari; se omesso viene valutato l'intervallo configurato",
+    )
     parser.add_argument("--cluster-min", type=int, default=4)
     parser.add_argument("--cluster-max", type=int, default=10)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-tag", default=None)
     parser.add_argument(
-        "--architecture", choices=("gcn", "gat", "both"), default="both"
+        "--architecture", choices=("gcn", "gat", "graphsage", "mpnn", "both"), default="both"
+    )
+    parser.add_argument("--mpnn-aggregation", choices=("sum", "mean", "attention"), default="mean")
+    parser.add_argument("--mpnn-residual", action="store_true")
+    parser.add_argument("--mpnn-gru", action="store_true")
+    parser.add_argument(
+        "--cluster-method", choices=("kmeans", "gmm"), default="kmeans",
+        help="algoritmo per apprendere i cluster regolari",
+    )
+    parser.add_argument(
+        "--gmm-covariance-type", choices=("full", "tied", "diag", "spherical"),
+        default="full", help="forma della covarianza usata da GMM",
+    )
+    parser.add_argument(
+        "--gmm-reg-covar", type=float, default=1e-6,
+        help="regolarizzazione minima della covarianza GMM",
     )
     parser.add_argument("--graph-mode", choices=("address", "wallet"), default="address")
     parser.add_argument("--matrix-format", choices=("dense", "sparse"), default="sparse")
@@ -70,6 +88,14 @@ def parse_args():
     parser.add_argument(
         "--min-cluster-fraction", type=float, default=0.01,
         help="dimensione minima relativa dei cluster considerati nella scelta di k (default: 1%%)",
+    )
+    parser.add_argument(
+        "--validation-fraction", type=float, default=0.2,
+        help="frazione finale del fit usata per validare la scelta di k",
+    )
+    parser.add_argument(
+        "--silhouette-sample-size", type=int, default=2048,
+        help="numero massimo di embedding campionati per la silhouette",
     )
     return parser.parse_args()
 
@@ -150,8 +176,17 @@ def _run(args, model_name):
     def encode_edge_model(model, graph):
         return model.encode(graph.X, graph.edge_index, graph.edge_attr)
 
+    def train_edge_model(data, architecture):
+        return train_model(
+            data,
+            architecture=architecture,
+            mpnn_aggregation=args.mpnn_aggregation,
+            mpnn_residual=args.mpnn_residual,
+            mpnn_gru=args.mpnn_gru,
+        )
+
     model_run = train_and_encode_models(
-        fit_data, seed=args.seed, train_fn=train_model,
+        fit_data, seed=args.seed, train_fn=train_edge_model,
         encode_fn=encode_edge_model, extra_data=evaluation_data,
         architectures=(model_name,),
     )[model_name]
@@ -164,26 +199,91 @@ def _run(args, model_name):
         else list(range(args.cluster_min, args.cluster_max + 1))
     )
     candidates = {}
+    candidate_probabilities = {}
     sweep_results = []
     for cluster_count in candidate_clusters:
-        candidate_assignments, candidate_silhouette = assign_to_fit_centroids(
+        (
+            candidate_assignments,
+            fit_quality,
+            evaluation_quality,
+            fit_cluster_sizes,
+            evaluation_probabilities,
+        ) = assign_to_fit_centroids(
             fit_embeddings,
             evaluation_embeddings,
             fit_regular,
             evaluation_regular,
             cluster_count,
-            int(evaluation_data.coinbase_nodes.sum()),
+            seed=args.seed,
+            silhouette_sample_size=args.silhouette_sample_size,
+            cluster_method=args.cluster_method,
+            gmm_covariance_type=args.gmm_covariance_type,
+            gmm_reg_covar=args.gmm_reg_covar,
+        )
+        validation_quality, validation_cluster_sizes = validation_score_for_k(
+            fit_embeddings,
+            fit_regular,
+            cluster_count,
+            validation_fraction=args.validation_fraction,
+            seed=args.seed,
+            silhouette_sample_size=args.silhouette_sample_size,
+            cluster_method=args.cluster_method,
+            gmm_covariance_type=args.gmm_covariance_type,
+            gmm_reg_covar=args.gmm_reg_covar,
         )
         candidate_roles = assign_roles_v2(evaluation_data, candidate_assignments)
         candidates[cluster_count] = (candidate_assignments, candidate_roles)
-        size_stats = cluster_size_statistics(candidate_assignments)
+        candidate_probabilities[cluster_count] = evaluation_probabilities
+        fit_size_stats = cluster_size_statistics(
+            torch.tensor(
+                [int(cluster_id) for cluster_id, size in fit_cluster_sizes.items()
+                 for _ in range(size)]
+            )
+        )
+        evaluation_size_stats = cluster_size_statistics(candidate_assignments)
+        validation_size_stats = cluster_size_statistics(
+            torch.tensor(
+                [int(cluster_id) for cluster_id, size in validation_cluster_sizes.items()
+                 for _ in range(size)]
+            )
+        )
         sweep_results.append({
             "clusters": cluster_count,
-            "silhouette_score": float(candidate_silhouette),
+            "fit_silhouette_score": float(fit_quality["silhouette"]),
+            "evaluation_silhouette_score": float(evaluation_quality["silhouette"]),
+            "validation_silhouette_score": float(validation_quality["silhouette"]),
+            "silhouette_score": float(evaluation_quality["silhouette"]),
+            "fit_metrics": fit_quality,
+            "evaluation_metrics": evaluation_quality,
+            "validation_metrics": validation_quality,
+            "gmm_evaluation_probabilities": (
+                evaluation_probabilities.tolist()
+                if evaluation_probabilities is not None else None
+            ),
             "cluster_sizes": summarize_cluster_sizes(candidate_assignments),
-            **size_stats,
+            "fit_cluster_sizes": fit_cluster_sizes,
+            "fit_min_cluster_size": fit_size_stats["min_cluster_size"],
+            "fit_min_cluster_fraction": fit_size_stats["min_cluster_fraction"],
+            "fit_num_clusters": fit_size_stats["num_clusters"],
+            "evaluation_min_cluster_size": evaluation_size_stats["min_cluster_size"],
+            "evaluation_min_cluster_fraction": evaluation_size_stats["min_cluster_fraction"],
+            "evaluation_num_clusters": evaluation_size_stats["num_clusters"],
+            "validation_cluster_sizes": validation_cluster_sizes,
+            "validation_min_cluster_size": validation_size_stats["min_cluster_size"],
+            "validation_min_cluster_fraction": validation_size_stats["min_cluster_fraction"],
+            "validation_num_clusters": validation_size_stats["num_clusters"],
+            # Keep the legacy fields, but base selection validity on the
+            # internal temporal validation window.
+            "min_cluster_size": validation_size_stats["min_cluster_size"],
+            "min_cluster_fraction": validation_size_stats["min_cluster_fraction"],
+            "num_clusters": validation_size_stats["num_clusters"],
+            "selection_min_cluster_fraction": validation_size_stats["min_cluster_fraction"],
+            "validation_cluster_count_matches_requested": (
+                validation_size_stats["num_clusters"] == cluster_count
+            ),
             "valid_for_size_constraint": (
-                size_stats["min_cluster_fraction"] >= args.min_cluster_fraction
+                validation_size_stats["min_cluster_fraction"] >= args.min_cluster_fraction
+                and validation_size_stats["num_clusters"] == cluster_count
             ),
             "roles": {
                 str(cluster_id): result["role"]
@@ -196,24 +296,47 @@ def _run(args, model_name):
     )
     best_clusters = best_result["clusters"]
     assignments, roles = candidates[best_clusters]
-    silhouette = best_result["silhouette_score"]
+    selected_probabilities = candidate_probabilities[best_clusters]
+    silhouette = best_result["evaluation_silhouette_score"]
+    fit_silhouette = best_result["fit_silhouette_score"]
     tag = f"_{args.run_tag}" if args.run_tag else ""
     report = {
         "experiment": {
             "version": "v2_edge_features", "mode": "temporal", "seed": args.seed,
+            "cluster_method": args.cluster_method,
+            "mpnn_aggregation": args.mpnn_aggregation,
+            "mpnn_residual": args.mpnn_residual,
+            "mpnn_gru": args.mpnn_gru,
+            "gmm_covariance_type": args.gmm_covariance_type,
+            "gmm_reg_covar": args.gmm_reg_covar,
             "architecture": model_name, "graph_mode": mode,
             "fit_limit": args.fit_limit, "evaluation_limit": len(evaluation_ids),
             "fit_transaction_ids": fit_ids, "evaluation_transaction_ids": evaluation_ids,
             "fit_num_nodes": len(fit_data.node_names), "evaluation_num_nodes": len(evaluation_data.node_names),
             "evaluation_num_edges": int(evaluation_data.positive_edges.shape[1]),
-            "edge_feature_names": EDGE_FEATURE_NAMES, "clusters": best_clusters,
+            "edge_feature_names": EDGE_FEATURE_NAMES,
+            "clusters": best_clusters,
+            "regular_clusters": best_clusters,
+            "coinbase_group_separate": True,
             "node_feature_mode": args.node_features,
             "coinbase_mode": args.coinbase_mode,
-            "node_feature_groups": selected_feature_groups(args.node_features),
+            "node_feature_groups": selected_feature_groups(args.node_features, mode),
             "node_feature_names": fit_data.feature_names,
             "cluster_sweep": sweep_results,
             "min_cluster_fraction": args.min_cluster_fraction,
-            "cluster_selection_mode": selection_mode,
+            "validation_fraction": args.validation_fraction,
+            "silhouette_sample_size": args.silhouette_sample_size,
+            "cluster_selection_mode": (
+                "fixed_k" if args.clusters is not None else selection_mode
+            ),
+            "cluster_selection_silhouette": float(best_result["fit_silhouette_score"]),
+            "cluster_selection_validation_silhouette": float(
+                best_result["validation_silhouette_score"]
+            ),
+            "selected_cluster_valid_for_size_constraint": bool(
+                best_result["valid_for_size_constraint"]
+            ),
+            "evaluation_silhouette_score": float(silhouette),
             "silhouette_score": float(silhouette),
             "fit_graph_fingerprint": graph_fingerprint(fit_data),
             "evaluation_graph_fingerprint": graph_fingerprint(evaluation_data),
@@ -223,11 +346,16 @@ def _run(args, model_name):
         "evaluation_nodes": evaluation_data.node_names,
         "evaluation_embeddings": evaluation_embeddings.cpu().tolist(),
         "assignments": assignments.tolist(),
+        "evaluation_cluster_probabilities": (
+            selected_probabilities.tolist()
+            if selected_probabilities is not None else None
+        ),
         "roles": {str(key): value for key, value in roles.items()},
         "training_reconstruction": evaluate_reconstruction(model, fit_data),
         "evaluation_reconstruction": evaluate_reconstruction(
             model, evaluation_data, evaluation_embeddings
         ),
+        "training_loss": getattr(model, "training_loss", []),
         "fit_validation": fit_validation,
         "evaluation_validation": evaluation_validation,
         "fit_coinbase_filter": fit_coinbase_filter,
@@ -244,7 +372,7 @@ def _run(args, model_name):
 
 def main():
     args = parse_args()
-    architectures = ("gcn", "gat") if args.architecture == "both" else (args.architecture,)
+    architectures = ("gcn", "gat", "graphsage", "mpnn") if args.architecture == "both" else (args.architecture,)
     for model_name in architectures:
         _run(args, model_name)
     return 0

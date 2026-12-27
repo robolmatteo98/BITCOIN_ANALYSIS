@@ -25,8 +25,12 @@ Esecuzione temporal:
 PYTHONPATH=00_simulate/unsupervised python3 -m \
   role_detection.v3.temporal.run_temporal \
   --limit 10000 --fit-limit 8000 \
-  --node-features light --coinbase-mode keep --clusters 4
+  --node-features light --pooling mean --coinbase-mode keep --clusters 4
 ```
+
+Il pooling del message passing è configurabile con `mean`, `sum` oppure
+`attention`. Il confronto iniziale multi-seed è documentato nei report v3;
+`sum` è il candidato corrente per la rappresentazione bipartita.
 
 La v3 è sperimentale: la selezione degli input `from_address` e degli output
 `to_address` deriva dai flussi disponibili nella v1. Prima di usarla come
